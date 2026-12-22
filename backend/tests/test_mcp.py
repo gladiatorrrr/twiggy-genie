@@ -7,7 +7,6 @@ import uuid
 import httpx2
 import jsonschema
 import pytest
-from anyio.from_thread import start_blocking_portal
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
@@ -20,14 +19,6 @@ TOOLS = [
     "preview_order", "place_order", "track_order", "cancel_order",
 ]  # fmt: skip
 ERROR_FIELDS = {"code", "message", "details"}
-
-
-@pytest.fixture(scope="session")
-def portal(database):
-    """Runs the async MCP client from ordinary tests, with the app started once."""
-    with start_blocking_portal() as portal:
-        with portal.wrap_async_context_manager(app.router.lifespan_context(app)):
-            yield portal
 
 
 @pytest.fixture

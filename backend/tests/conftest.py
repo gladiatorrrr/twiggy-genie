@@ -28,6 +28,7 @@ os.environ.update(
 import pytest  # noqa: E402
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
+from anyio.from_thread import start_blocking_portal  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine, make_url, text  # noqa: E402
 
@@ -53,6 +54,15 @@ def database():
         seed(session)
     yield
     engine.dispose()
+
+
+@pytest.fixture(scope="session")
+def portal(database):
+    """Runs async clients from ordinary tests, with the app started once (MCP and Genie need its
+    lifespan, which can only run once per process)."""
+    with start_blocking_portal() as portal:
+        with portal.wrap_async_context_manager(app.router.lifespan_context(app)):
+            yield portal
 
 
 @pytest.fixture
