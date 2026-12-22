@@ -320,6 +320,24 @@ ARCHITECTURE.md.
   lose Pydantic's `anyOf [X, null]` and titles; descriptions are kept in full.
 - **Why:** tokens are the tightest limit, and every result is re-sent on each later call in the turn.
 
+### Genie's model does not see extra_diet; menus are trimmed for it
+- **Decision:** the tool schemas Genie's model gets leave out `extra_diet`, and its mention in the
+  descriptions (`mcp_client.for_genie`). Genie's code still adds the chat's diet to every search,
+  menu, cart and preview call. `extra_allergens` stays visible. A `get_menu` result for the model
+  (`shaping.menu`) keeps only the allowed dishes, without the fields the menu already implies
+  (restaurant id and name, `allowed`, empty reasons, variant, jain_friendly), plus a `blocked`
+  list: each dish's name and reasons, without its id. MCP clients and the REST API are unchanged.
+  The `results` event carries the same trimmed menu.
+- **Why:** the code sets the diet anyway, so the argument cost tokens on every call and could only
+  go wrong (C26). `extra_allergens` can only add checks, and the model may hear an allergy the
+  code's patterns miss. A menu is the largest result: the trimmed one is 44% smaller (R019 for a
+  dairy-allergic user: about 1,650 tokens down to 925), and it is re-sent on each later call.
+  Blocked names and reasons stay, so Genie can still say why a dish is not offered; dropping
+  their ids means the model has nothing to add by mistake.
+- **Measured live (gpt-oss-120b, intents #1, #6, #12):** tokens in per model call fell by
+  about 200 to 450 (for example #12: 5,627 down to 5,176 in 2 calls). All three still met their
+  expectations.
+
 ### Memory: earlier turns as text, plus a fresh state block
 - **Decision:** conversations and messages are in Postgres. The model gets the last 6 turns as
   plain text (no tool results), then a state block built each turn from `view_cart` and the pending
@@ -435,3 +453,41 @@ ARCHITECTURE.md.
 - **Cost:** one extra column and a small write when the profile changed. A pending preview is
   cancelled by any profile change, even one (like the budget) that could not make it unsafe:
   showing it again is cheap and easier to reason about.
+
+### The web app draws dish cards from a "results" event
+- **Choice:** after `search_restaurants` and `get_menu`, Genie sends a `results` event with
+  exactly the data the model was given (`shaping.shrink`). The cards are built from it.
+- **Alternatives:** parse the dishes out of Genie's text (fragile, and the model may misquote a
+  price); send the full tool result (it has fields the model never saw, and more to keep safe).
+- **Why:** the screen shows what Genie based its answer on, nothing more. Raw restaurant
+  descriptions never reach it: the cleaned result has no descriptions at all, and a test checks
+  that the injected text of R007, R023 and R041 never appears in a `results` event.
+- **Cost:** the cards cannot show what the model does not get, such as the distance. A search
+  shows only how many unsafe dishes it hid; the dishes blocked with a reason come from menus.
+
+### Every button in the web app is a chat message
+- **Choice:** **Add** sends `add <dish id>`, **Preview order** sends "Show me the order preview",
+  **Confirm order** and the second check send "yes". No button calls the cart or order API.
+- **Why:** the confirmation gate lives in Genie's code; buttons that went around Genie would need
+  their own gate. A message keeps one path, which the tool trace shows.
+
+### Three food marks, and egg is its own
+- **Choice:** veg is a green circle, egg an amber-brown oval, non-veg a maroon triangle. Shape and
+  colour both differ. A value the app does not know gets the non-veg mark, never veg.
+- **Why:** an eggetarian or Jain user must be able to tell egg dishes apart at a glance, and a
+  mark must never make a dish look safer than it is.
+
+### Sign-in: one place decides where to go next
+- **Choice:** the login, signup and guest forms only sign in. The guard for signed-out pages then
+  sends the user to the page they first asked for, or to the profile if it lacks a city or diet,
+  else to the chat. A 401 anywhere clears the token and the saved chat and shows "Please sign in
+  again". Sign out replaces the page, and every protected page checks again on Back.
+- **Why:** with the forms and the guard both navigating, they raced and could end on the wrong
+  page.
+
+### Browser tests mock the backend
+- **Choice:** Playwright tests intercept `/api/*` in the browser (`e2e/mock.ts`). Genie's turns
+  are recorded event streams; their search and menu data were captured from the real local API
+  and shrunk the same way. One live test, with the real Genie, runs only with `LIVE=1`.
+- **Why:** screenshots and UI checks then cost no LLM quota, need no backend, and look the same
+  on every run.

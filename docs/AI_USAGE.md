@@ -191,3 +191,59 @@ Tool: Claude Code (Claude Opus 5.5). The AI does not make commits; I review and 
 - **How it was checked:** 598 backend tests, 44 vitest tests, the smoke script (17 of 17), and
   switching off each part of the fix (the new tests fail).
 - **I reviewed/changed:** _to be filled in by me after review_
+
+## 2026-12-22: Web app redesign
+
+- **Asked:** make the Genie web app look like a polished Indian food-delivery app with an
+  original Twiggy identity: rich dish and restaurant cards, a cart sheet, checkout and tracking
+  cards, a strict sign-in flow, screenshots, tests. No change to behaviour or safety.
+- **I decided:** the plan (chilli and turmeric colours, Inter, lucide icons, plain CSS), the
+  `results` event carrying only what the model saw, three food marks with egg on its own, and the
+  allergen note on results and checkout.
+- **AI generated:** the backend `results` event and its tests; `lib/results.ts`, `lib/toast.tsx`,
+  the new sign-in flow in `lib/auth.tsx` and `App.tsx`; the `Food`, `Results`, `TopBar`, cart,
+  checkout and tracking components; the order page; the stylesheet; the Playwright mock and specs;
+  the screenshots.
+- **AI choices to check:**
+  - Blocked reasons are reworded for people ("Contains dairy").
+  - The landing page hides the hero's feature list on phones, so "Try instantly" fits the
+    first screen.
+  - Signup now goes straight to the chat, as the brief asked, not to the profile.
+- **How it was checked:** 603 backend tests, 67 vitest tests, 10 Playwright tests (desktop
+  1440 px and mobile 375 px), and switching off parts of the sign-in flow (the guard tests fail).
+  The screenshots were reviewed and these were fixed: the cart covering the account menu (C25),
+  a dollar-sign receipt icon, outline-only chillies, the trace's arrow, a wrapped button on
+  phones, and model-worded blocked reasons.
+- **I reviewed/changed:** _to be filled in by me after review_
+
+### Loose ids, refused tool calls and clearer AI errors (C26, C27)
+- **Asked:** accept ids such as r49 and D01216; find the exact reason for failed turns in the log;
+  make the error say whether the daily quota is used up, a short busy wait, or an outage; report
+  token use per turn.
+- **AI generated:** `core/ids.py` and its use in both lookups; null in optional enums for the
+  model's schemas; failure reasons in `LLMUnavailable`, the `GENIE_QUOTA_EXHAUSTED` code, the
+  provider's 429 message in the log; the tests and the token measurements.
+- **AI choices to check:**
+  - A 429 counts as the daily quota when the provider's message says "per day", or its wait is over
+    15 minutes.
+  - "Quota" is reported only when every provider has used its quota; otherwise "busy" wins.
+- **How it was checked:** 647 backend tests, 69 vitest tests, and the old code against the new
+  tests (12 id tests and both schema tests fail).
+- **I reviewed/changed:** _to be filled in by me after review_
+
+### Fewer tokens: no extra_diet for the model, trimmed menus
+- **Asked:** hide `extra_diet` from Genie's tools (the code adds it) but keep `extra_allergens`;
+  trim menus for the model to the allowed dishes plus blocked names with reasons; re-run intents
+  #1, #6 and #12 on the live model and compare tokens per turn.
+- **AI generated:** `mcp_client.for_genie`, `shaping.menu` and `for_tool`, the web app reading the
+  trimmed menu (it still reads the full one), the e2e menu fixture converted with `shaping.menu`,
+  tests, and the before and after runs.
+- **AI choices to check:**
+  - Blocked dishes lose their ids as well as everything else; the name prefix is cut from each
+    reason ("contains dairy, which the user is allergic to").
+  - The tool description's "extra_allergens or extra_diet" is rewritten for the model only.
+- **How it was checked:** 652 backend tests, 70 vitest tests, 10 Playwright tests, and mutation
+  checks: with the argument not hidden, or the menu not trimmed, 1 and 3 tests fail. Live: all
+  three intents met their expectations, and a menu turn explained a blocked dish from the
+  trimmed list.
+- **I reviewed/changed:** _to be filled in by me after review_

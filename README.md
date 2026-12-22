@@ -166,6 +166,7 @@ message to continue the conversation.
 | `text` | `delta`: the next piece of Genie's reply |
 | `tool_call` | `id`, `name`, `args` |
 | `tool_result` | `id` (the same as its `tool_call`), `name`, `ok`, `summary`, `code` of a refused call; `blocked: true` if the confirmation gate stopped it |
+| `results` | after `search_restaurants` or `get_menu`: `id` (its `tool_call`), `tool`, `data`: exactly the cleaned result the model received, for the web app's dish cards |
 | `cart` | the cart after a change |
 | `preview` | `confirmation_id`, `total`, `items`, `restaurant`, `delivery_address`, `eta_minutes`, `required_acknowledgements`, `warnings` |
 | `chat_rules` | allergies and a diet the user stated in this chat, found by Genie's code: `allergens`, `other_allergens`, `diet` |
@@ -173,14 +174,15 @@ message to continue the conversation.
 | `profile_updated` | the profile's `allergens` and `other_allergens` after Genie saved them |
 | `confirm_needed` | the second question for a large or over-budget order: `confirmation_id`, `total`, `required_acknowledgements`, `high_value_limit`, `budget` |
 | `order_placed` | `order_id`, `status`, `total`, `eta_minutes`, `restaurant_name` |
-| `error` | `code`, `message`. `GENIE_BUSY`: the AI service is at its limit, try again shortly |
+| `error` | `code`, `message`, `retry_after` (seconds, when known). `GENIE_BUSY`: a per-minute limit, try again shortly. `GENIE_QUOTA_EXHAUSTED`: the daily quota is used up. `GENIE_UNAVAILABLE`: the AI service failed, or sent a reply Twiggy could not use |
 | `done` | `models` that answered, `tokens_in`, `tokens_out`, `cost_usd`, `llm_calls`, `tool_calls`, `waited_seconds`, `latency_ms` |
 
 **Allergies said in the chat are enforced in code.** After each message, Genie's code (not the
 model) looks for statements such as "I'm allergic to milk", "no peanuts", "dairy-free" or
 "I'm vegetarian". What it finds is kept on the conversation, only ever added to, and sent as
 `extra_allergens` and `extra_diet` with every search, menu, cart and preview call, whatever the
-model sends. Genie then offers once to save new allergies to the profile, and saves them only
+model sends. The model is not shown `extra_diet` at all; menus reach it as the allowed dishes plus
+the blocked ones by name, with reasons. Genie then offers once to save new allergies to the profile, and saves them only
 when the user says "save it".
 
 Genie also sees the user's last 3 orders, so in a new conversation it can offer "your usual". It
@@ -214,6 +216,25 @@ Without a key, `/api/genie/chat` answers 503 `GENIE_UNAVAILABLE`; everything els
 `uv run python -m scripts.llm_probe` makes one real call and prints the provider's rate limits
 (`--fallback` for the fallback). Each user may send 6 messages a minute and 100 a day
 (`GENIE_TURNS_PER_MINUTE`, `GENIE_TURNS_PER_DAY`).
+
+### The web app
+
+`frontend/` is a React app for Genie. Dish and restaurant cards are drawn from the `results`
+event's data, never by reading Genie's text. Every button only sends a chat message or calls the
+API: **Add** sends `add D0464`, **Preview order** asks for the preview, **Confirm order** sends
+"yes". Genie's code gate still decides whether anything is ordered.
+
+| | |
+|---|---|
+| ![Landing page with Try instantly](docs/images/landing-desktop.png) | ![Search results as dish cards](docs/images/results-desktop.png) |
+| ![Menu with dishes blocked for dairy](docs/images/menu-blocked-desktop.png) | ![Checkout card](docs/images/checkout-desktop.png) |
+| ![Second check for an over-budget order](docs/images/second-check-desktop.png) | ![Live order tracking](docs/images/tracking-desktop.png) |
+
+On a phone (375 px): ![Cart as a bottom sheet](docs/images/cart-mobile.png)
+
+Food marks: a green circle for veg, an amber-brown oval for egg, a maroon triangle for non-veg. An
+egg dish never gets the veg or the non-veg mark. Allergen tags include the ones Twiggy infers (fish
+in a fish fry), because those are what the checks use.
 
 **Tests.** The normal suite uses a scripted model and no quota. To try 5 sample intents with the
 real model:
@@ -262,7 +283,8 @@ Every error has the same shape. `message` says what went wrong and what to do ne
 | `CONVERSATION_NOT_FOUND` | 404 | No such Genie conversation, or it belongs to another user |
 | `TURN_IN_PROGRESS` | 409 | Genie is still answering the last message in this conversation |
 | `GENIE_UNAVAILABLE` | 503 | Genie has no LLM configured, or the AI service could not be reached |
-| `GENIE_BUSY` | 503 | Every configured model is rate limited. Sent as an `error` event; try again shortly |
+| `GENIE_BUSY` | 503 | Every configured model is at a per-minute limit. Sent as an `error` event with `retry_after` (seconds); try again then |
+| `GENIE_QUOTA_EXHAUSTED` | 503 | Every configured model has used its daily quota. Sent as an `error` event with `retry_after`; try again later, or add a fallback provider |
 
 ## Check it
 
@@ -273,18 +295,28 @@ uv run ruff check . && uv run ruff format --check .
 uv run python -m scripts.audit_data   # rebuilds docs/DATA_QUALITY.md
 
 cd ../frontend
-npm test                    # vitest: the event-stream parser, chat states, tracking, cards
+npm test                    # vitest: route guard, event stream, chat states, cards, tracking
 npm run build               # type-checks, then builds
 ```
 
-The browser smoke test (log in, ask, preview, confirm, tracking) uses the real Genie and so LLM
-quota, about 5 requests. Run it on purpose, against a local or a deployed app:
+Browser tests run against the web app (`npm run dev`) with the backend mocked in the browser
+(`frontend/e2e/mock.ts`), so they need no backend and no LLM quota. Its Genie turns are recorded,
+with search and menu data captured from the real API. `SCREENSHOTS=1` also saves the README
+screenshots to `docs/images/`:
 
 ```bash
 cd frontend
 npx playwright install chromium     # once
-BASE_URL=http://localhost:5173 npx playwright test --project=desktop
-BASE_URL=https://<web-app>.vercel.app npx playwright test          # desktop and mobile
+npx playwright test                 # sign-in flow and every screen, desktop (1440) and mobile (375)
+SCREENSHOTS=1 npx playwright test screens
+```
+
+The live smoke test (guest, ask, preview, confirm, tracking) uses the real Genie and so LLM quota,
+about 5 requests. It runs only with `LIVE=1`, against a local or a deployed app:
+
+```bash
+LIVE=1 BASE_URL=http://localhost:5173 npx playwright test smoke --project=desktop
+LIVE=1 BASE_URL=https://<web-app>.vercel.app npx playwright test smoke
 ```
 
 ## Deploy to Vercel and Neon

@@ -348,3 +348,50 @@ Counts come from `backend/scripts/audit_data.py`. Full list: [DATA_QUALITY.md](D
   "profile used by a turn". Without the change detection, both Genie tests fail. Without the
   profile line, or without the profile in `start`, the first one fails.
 - **Status:** Fixed.
+
+### C25. The cart column covered the account menu on desktop
+- **Problem:** in the redesigned web app, on a wide screen, the account menu opened but "Sign
+  out" could not be clicked. The cart column on the right lay on top of the menu.
+- **Cause:** on desktop the cart wrapper is a normal grid column, but it kept `z-index: 40` from
+  its mobile style (a bottom sheet over the page). A grid item honours `z-index` even without
+  `position`, so the column was stacked above the top bar (`z-index: 20`) and its menu.
+- **Found by:** the Playwright sign-out test: "`<div class="cart-empty">` intercepts pointer
+  events".
+- **Fix:** `z-index: auto` for the cart wrapper from 1024 px up.
+- **Test:** `e2e/auth.spec.ts` "sign out returns to login, and Back cannot show the chat", on the
+  desktop project (1440 px). It timed out before the fix.
+- **Status:** Fixed.
+
+### C26. Genie turns failed: Groq refused `extra_diet: null`
+- **Problem:** several turns in a row ended with "Genie could not reach the AI service".
+- **What the log showed:** not an outage. Groq refused the model's own tool calls:
+  "parameters for tool search_restaurants did not match schema: `/extra_diet`: value must be one
+  of 'veg', 'jain', 'eggetarian', 'nonveg'" (also on `get_menu` and `preview_order`). Two refusals
+  end a turn. Between them were 429s with waits of 1 to 22 seconds: a per-minute limit.
+- **Cause:** the C22 fix turns `anyOf [{"enum": [...], "type": "string"}, null]` into
+  `"type": ["string", "null"]`, but kept the enum as it was. An enum is checked on its own, so
+  null failed it. `extra_diet` is the only optional enum the model gets; it came with C23.
+- **Found by:** manual testing of the web app, then the backend log.
+- **Fix:** `compact` adds null to the enum of an optional field. The error the user sees now also
+  says what happened: a reply Twiggy could not use, not "could not reach the AI service" (see
+  `GENIE_QUOTA_EXHAUSTED` and the reasons in `LLMUnavailable`).
+- **Later:** Genie's model no longer sees `extra_diet` at all, because the code adds it (see
+  DECISIONS). The null-in-enum fix stays, for MCP schemas and any later optional enum.
+- **Test:** `test_null_passes_every_argument_whose_schema_says_null` (every argument of all 8
+  tools, through the real MCP schemas) and `test_compact_adds_null_to_an_optional_enum`. Both fail
+  without the fix.
+- **Status:** Fixed.
+
+### C27. Ids typed loosely were "not found"
+- **Problem:** "show me R0049" or "add d1216" failed with `RESTAURANT_NOT_FOUND` or
+  `DISH_NOT_FOUND`, though the restaurant and dish exist (R049, D1216).
+- **Cause:** lookups only trimmed and uppercased the id. The dataset pads ids to a fixed width
+  (R001 to R120, D0001 to D3000), so r49, R0049 and D01216 matched nothing.
+- **Found by:** manual testing of the web app.
+- **Fix:** `core/ids.py` normalises an id before every lookup, for REST and MCP alike: any case,
+  spaces around it, any number of leading zeros. Replies always use the strict id. Text that is
+  not the right letter and digits is left as it was, so it is still not found.
+- **Test:** `tests/test_ids.py`; `test_get_menu_accepts_loose_restaurant_ids`,
+  `test_add_to_cart_accepts_loose_dish_ids` and `test_ids_that_mean_nothing_are_still_not_found`
+  (MCP); `test_rest_menu_and_cart_accept_loose_ids`. With the old lookup, 12 of them fail.
+- **Status:** Fixed.
