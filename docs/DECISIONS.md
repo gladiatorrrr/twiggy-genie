@@ -332,3 +332,106 @@ ARCHITECTURE.md.
   at a time per conversation (`busy_since`, freed after 150 seconds if a turn crashed).
 - **Why:** unlike the in-memory IP limits, these hold across Vercel instances and cold starts, and
   they protect the shared LLM quota from one user.
+
+## Step 5: the Genie web app
+
+### React, Vite and plain CSS
+- **Decision:** React 19 with Vite and TypeScript in `frontend/`, deployed as a second Vercel
+  project. One stylesheet with CSS variables, no CSS framework. Only one runtime library besides
+  React: `react-router`.
+- **Alternatives:** Next.js; Tailwind; a component library.
+- **Why:** the page is a client of the API and needs no server of its own. A single stylesheet keeps
+  the look ("Twiggy Genie": leaf green and saffron) consistent and easy to read in a walkthrough.
+
+### The token in localStorage, sent as a header
+- **Decision:** the login token is kept in `localStorage` and sent as `Authorization: Bearer`.
+- **Alternatives:** an httpOnly, Secure, SameSite cookie set by the backend.
+- **Why:** the web app and the API are on different domains. A cross-site cookie is a third-party
+  cookie, which incognito windows and Safari block, so judges could not log in. A header also works
+  the same way for the web app, MCP clients and curl.
+- **Cost, accepted for a demo:** a script injected into the page (XSS) could read the token. React
+  escapes everything rendered, Genie's replies are shown as text (never as HTML), and the token
+  lasts 24 hours. **In production:** serve the web app and the API from one site (for example
+  `app.` and `api.` under one domain), and use an httpOnly cookie with CSRF protection.
+
+### Server-sent events over fetch, not EventSource
+- **Decision:** both streams are read with `fetch` and a small parser (`frontend/src/lib/sse.ts`).
+- **Why:** `EventSource` can only send GET requests without headers, and both streams need the
+  bearer token; Genie's also needs a POST body. The parser follows the WHATWG format and is tested
+  for chunks split anywhere, CRLF, comments and a ₹ split across two network reads.
+
+### Order tracking: short streams that reconnect
+- **Decision:** `GET /api/orders/{id}/events` sends the current status at once and on every change,
+  and ends after 50 seconds with `reason: "reconnect"`. The web app opens it again at once; after a
+  dropped connection it waits 1, 2, 4... up to 15 seconds. It stops when the order is final.
+- **Alternatives:** polling `GET /api/orders/{id}`; WebSockets; one stream for the whole order.
+- **Why:** Vercel stops a function after `maxDuration` (120 s), so a stream must end on its own
+  terms first. Status is computed from the clock, so the stream re-reads the order every 2 seconds,
+  or just after the next step is due; that also catches a cancellation made elsewhere (MCP, REST).
+  Each new stream starts with the full order, so nothing is lost between two streams.
+- **Cost:** an open tracking card is one function running on Vercel. At web speed an order is done
+  in about 4 minutes, about 5 streams.
+
+### "Your usual" reads past orders directly
+- **Decision:** when a turn starts, Genie's code reads the user's last 3 orders that were not
+  cancelled (`store.past_orders`) and puts them in the per-turn state block. The prompt allows
+  Genie to *offer* the latest one in its first reply; adding it needs the user's ask, and ordering
+  it still needs a preview and a yes.
+- **Alternatives:** a 9th MCP tool, `list_orders`; the model calling `track_order`.
+- **Why:** the contract says the MCP server has exactly 8 tools, and graders' clients see the same
+  list. This read is user-scoped and read-only, so it cannot change anything. Re-ordering goes
+  through `add_to_cart`, which checks diet, allergens and availability again.
+- **In the UI:** the empty chat shows "Your usual from <restaurant>?" chips from `GET /api/orders`.
+  A chip only sends a message.
+
+### A fresh account per visitor
+- **Decision:** "Try instantly" on the login page calls `POST /api/auth/guest` with diet,
+  allergies, city and budget, and gets a new account (`is_guest`, no password). Creating one is
+  limited to 5 a minute per IP. The 3 demo accounts are kept for the README.
+- **Why:** judges trying the app at the same time never share a cart or an order. It is the same
+  idea as the graders' eval token, but marked as a web user, so it gets the web order speed.
+- **Cost:** each guest gets its own Genie allowance (100 messages a day), so many guests can use
+  more of the shared LLM quota. The per-IP limit slows this down; a paid LLM plan removes the
+  problem. Old guest accounts are not deleted yet.
+
+### Order speed by kind of user
+- **Decision:** eval users get `SIMULATOR_SPEED` (1, real time); everyone else `SIMULATOR_SPEED_WEB`
+  (10). Each order stores its speed when it is placed.
+- **Why:** graders' tests should see a real-time order (cancel works for about 2 minutes), while a
+  judge in the web app should see a delivery in about 4 minutes. Storing the speed means changing
+  the setting never moves the timeline of an order already placed.
+
+### Allergies and diet said in the chat are enforced by code
+- **Decision:** Genie's code reads each user message for allergy and diet statements
+  (`genie/chat_rules.py`), keeps them on the conversation, and adds them as `extra_allergens` and
+  `extra_diet` to every call of search_restaurants, get_menu, add_to_cart and preview_order. The
+  server checks the union of the profile and these. They can only tighten: allergens are added,
+  and the stricter diet wins (jain, then veg, eggetarian, nonveg).
+- **Alternatives:** trust the model to remember and filter (what we had: see C23); update the
+  profile at once; a 9th MCP tool to set allergies for a session.
+- **Why:** a safety rule the model can forget, or be talked out of, is not a rule. Optional
+  arguments keep the 8 tools and every existing parameter, and any MCP client can use them. They
+  are tighten-only, so a wrong or hostile value can never allow more than the profile does. The
+  profile is changed only after an explicit "save it": a chat remark should not silently rewrite
+  an account, and a bare "yes" might be answering "Shall I place the order?".
+- **How the detector reads messages:** it only counts clear statements: "allergic to X",
+  "X allergy", "no X", "without X", "can't eat X", "X-free", "eggless", Hinglish "X se allergy
+  hai" and "X nahi", and "I'm vegetarian", "pure veg", "veg only", "I'm jain", "no meat". Ordering
+  "a paneer tikka" is not an allergy. Unknown allergens after "allergic to" ("sesame") are kept as
+  unverified, so Genie warns that they cannot be checked.
+- **Cost:** it over-blocks on purpose. "no paneer please" also avoids dairy for the rest of the
+  chat. A rule is removed only when the user says plainly that it is wrong ("I'm not allergic to
+  egg", "milk is fine"), and never from the profile. A new rule cancels a pending preview, and
+  `place_order` re-checks the rules the preview was made with.
+
+### The profile is read fresh for every Genie turn
+- **Choice:** every turn reads the user from the database. The state block states the profile,
+  and names any change since the conversation's last turn (kept on the conversation as
+  `profile_seen`). The `start` event carries it to the page.
+- **Why:** a profile can change in the middle of a chat, from another tab or device. The server's
+  checks always use the profile as it is now, but the model also reads its own earlier replies,
+  which used the old one (C24). A one-line notice costs a few tokens, and only on the turn after
+  a change.
+- **Cost:** one extra column and a small write when the profile changed. A pending preview is
+  cancelled by any profile change, even one (like the budget) that could not make it unsafe:
+  showing it again is cheap and easier to reason about.

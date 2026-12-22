@@ -140,3 +140,54 @@ Tool: Claude Code (Claude Opus 5.5). The AI does not make commits; I review and 
   database. The gate tests were checked by breaking the gate 3 ways (15, 1 and 1 failures). Then the
   5 intents with the real model.
 - **I reviewed/changed:** _to be filled in by me after review_
+
+## 2026-12-22: Step 5 (Genie web app)
+
+- **Asked:** a web app for judges: login and profile, the chat with a tool trace and a live cart, a
+  preview card with Confirm, the second question for large orders, live order tracking, "your
+  usual", good states, vitest and a Playwright smoke test.
+- **I decided:**
+  - "Try instantly" guest accounts, so judges never share state; the 3 demo accounts as well.
+  - Web users get a 10x order speed; eval users keep real time.
+  - Plain CSS and an original look, with example prompt chips in the empty chat.
+  - "Your usual" reads past orders directly, to keep exactly 8 MCP tools; the token stays in
+    localStorage (see DECISIONS).
+- **AI generated:**
+  - Backend: `POST /api/auth/guest`, `GET /api/orders/{id}/events` (`services/order_events.py`),
+    the speed per order, migration 0004, Genie's `id`, `code` and `confirm_needed` event fields,
+    past orders in the state block, `scripts/demo_users.py`, and their tests.
+  - `frontend/`: everything, including the tests.
+- **AI mistakes caught:** C18 to C21, and C22 (a Step 4 bug, found in the browser).
+- **How it was checked:** 530 backend tests; 39 vitest tests; the Playwright smoke test against the
+  local app with the real model; screenshots on desktop and a phone size.
+- **I reviewed/changed:** _to be filled in by me after review_
+
+## 2026-12-22: Chat allergies enforced in code (C23)
+
+- **Asked:** allergies and a diet stated in chat must be enforced by code: tighten-only extra
+  inputs on 4 tools, a detector in Genie, an offer to save to the profile, tests, a smoke check.
+- **I decided:** only tighten, never loosen (a chat "nonveg" cannot override a veg profile); save
+  to the profile only on an explicit yes.
+- **AI generated:** `core/guardrails.py` (Extra, rules_for, stricter), the extra inputs on the
+  schemas, services, REST routes and MCP tools, `genie/chat_rules.py`, the Genie wiring, migration
+  0005, the UI badge and save card, and the tests.
+- **AI choices to check:**
+  - The save phrase is "save it" (a button in the UI) rather than a bare "yes", which could answer
+    "Shall I place the order?".
+  - "no X" counts as an allergy, so it over-blocks.
+- **How it was checked:** 594 backend tests, 42 vitest tests, the smoke script (17 of 17),
+  switching off the injection (2 Genie tests fail), and one real-model turn.
+- **I reviewed/changed:** _to be filled in by me after review_
+
+### C24 investigation: a diet that looked wrong
+- **Asked:** find out from the database whether a veg user was shown nonveg dishes, or whether
+  the profile had changed. Then fix what applies, with a regression test.
+- **AI generated:** the database queries and the replayed search, migration 0006, the profile
+  line and change notice in the state block, the `profile` in `start`, the header refresh in the
+  page, and the tests.
+- **AI choices to check:**
+  - Any profile change cancels a pending preview.
+  - The page reloads the user at most once per turn, and when the tab becomes visible again.
+- **How it was checked:** 598 backend tests, 44 vitest tests, the smoke script (17 of 17), and
+  switching off each part of the fix (the new tests fail).
+- **I reviewed/changed:** _to be filled in by me after review_

@@ -2,7 +2,7 @@
 
 Food delivery in 6 Indian cities. Built in steps: a commerce API, an MCP server, and Genie, a
 chat agent that orders food. **Done so far:** data audit, database, seed, accounts, the eval
-token endpoint, the commerce API, the MCP server and Genie's backend.
+token endpoint, the commerce API, the MCP server, Genie's backend and the Genie web app.
 
 ## Run it locally
 
@@ -20,6 +20,30 @@ uv run uvicorn app.main:app --reload
 ```
 
 API docs: http://localhost:8000/docs
+
+The web app, in a second terminal (needs Node 22 or later):
+
+```bash
+cd frontend
+npm install
+npm run dev                  # http://localhost:5173; passes /api to the backend on port 8000
+```
+
+## Test logins
+
+Three demo accounts, for trying the web app. **The passwords are for this demo only.** Anyone can
+use these accounts, so a cart may not be empty; "Try instantly" on the login page makes a fresh
+account of your own instead.
+
+| Email | Password | Profile |
+|---|---|---|
+| `demo.veg@example.com` | `genie-demo-2026` | vegetarian, peanut allergy, Bengaluru, budget ₹500 |
+| `demo.jain@example.com` | `genie-demo-2026` | Jain, Mumbai, budget ₹600 |
+| `demo.nonveg@example.com` | `genie-demo-2026` | non-veg, egg allergy, Pune, budget ₹800 |
+
+Create them, or put them back as they were, with `cd backend && uv run python -m scripts.demo_users`.
+It resets the password, profile and cart, and keeps past orders, so "your usual" has something to
+offer. Safe to run again.
 
 ## Get a test token
 
@@ -113,6 +137,15 @@ uv run python -m scripts.mcp_smoke http://localhost:8000
 
 `{"dish_id": "D0001", "quantity": 0, "mode": "set"}` removes a dish from the cart.
 
+**Rules from a conversation.** Search, menu, add to cart and preview also take optional
+`extra_allergens` (a list, such as `["milk"]`) and `extra_diet`. They are for allergies or a diet
+the user stated in a chat but not in their profile, and they **only tighten**: the profile's
+allergies always apply too, and the stricter diet wins, so `extra_diet=nonveg` never lets a veg
+user order meat. Over REST they are query parameters for search and menu
+(`?extra_allergens=milk&extra_diet=veg`) and body fields for `POST /api/cart/items` and
+`POST /api/orders/preview`. The same 4 MCP tools take them as arguments; the tool names and every
+other parameter are unchanged. A preview's extra rules are checked again by `place_order`.
+
 ## Talk to Genie
 
 Genie is Twiggy's chat agent. It orders through the same 8 MCP tools as any other client, with the
@@ -129,15 +162,38 @@ message to continue the conversation.
 
 | Event | Data |
 |---|---|
-| `start` | `conversation_id`, `turn` |
+| `start` | `conversation_id`, `turn`, `profile` (the diet, allergies, city and budget this turn used) |
 | `text` | `delta`: the next piece of Genie's reply |
-| `tool_call` | `name`, `args` |
-| `tool_result` | `name`, `ok`, `summary`; `blocked: true` if the confirmation gate stopped it |
+| `tool_call` | `id`, `name`, `args` |
+| `tool_result` | `id` (the same as its `tool_call`), `name`, `ok`, `summary`, `code` of a refused call; `blocked: true` if the confirmation gate stopped it |
 | `cart` | the cart after a change |
-| `preview` | `confirmation_id`, `total`, `items`, `delivery_address`, `eta_minutes`, `required_acknowledgements`, `warnings` |
+| `preview` | `confirmation_id`, `total`, `items`, `restaurant`, `delivery_address`, `eta_minutes`, `required_acknowledgements`, `warnings` |
+| `chat_rules` | allergies and a diet the user stated in this chat, found by Genie's code: `allergens`, `other_allergens`, `diet` |
+| `save_offer` | `allergens` from the chat that Genie offers to save to the profile; it saves only after "save it" |
+| `profile_updated` | the profile's `allergens` and `other_allergens` after Genie saved them |
+| `confirm_needed` | the second question for a large or over-budget order: `confirmation_id`, `total`, `required_acknowledgements`, `high_value_limit`, `budget` |
 | `order_placed` | `order_id`, `status`, `total`, `eta_minutes`, `restaurant_name` |
 | `error` | `code`, `message`. `GENIE_BUSY`: the AI service is at its limit, try again shortly |
 | `done` | `models` that answered, `tokens_in`, `tokens_out`, `cost_usd`, `llm_calls`, `tool_calls`, `waited_seconds`, `latency_ms` |
+
+**Allergies said in the chat are enforced in code.** After each message, Genie's code (not the
+model) looks for statements such as "I'm allergic to milk", "no peanuts", "dairy-free" or
+"I'm vegetarian". What it finds is kept on the conversation, only ever added to, and sent as
+`extra_allergens` and `extra_diet` with every search, menu, cart and preview call, whatever the
+model sends. Genie then offers once to save new allergies to the profile, and saves them only
+when the user says "save it".
+
+Genie also sees the user's last 3 orders, so in a new conversation it can offer "your usual". It
+never adds or orders one unless the user asks.
+
+**Track an order live:** `GET /api/orders/{id}/events`, with the token, streams a `status` event
+(the whole order and its timeline) on connect and on every change. Each stream ends after about 50
+seconds with `end` and `reason: "reconnect"`, because Vercel stops a function after 120; open it
+again. `reason: "final"` means the order was delivered or cancelled.
+
+**Order speed.** Eval users (the graders' tokens) keep real time, `SIMULATOR_SPEED=1`. Everyone in
+the web app, demo and guest accounts included, gets `SIMULATOR_SPEED_WEB=10`, so a demo order is
+delivered in a few minutes. Each order keeps the speed it was placed with.
 
 **Set it up.** Genie needs an OpenAI-compatible LLM. The default is Groq with `openai/gpt-oss-120b`.
 Create a key at [console.groq.com](https://console.groq.com) under API Keys, and put it in `.env`
@@ -215,6 +271,20 @@ cd backend
 uv run pytest               # uses its own database, twiggy_test
 uv run ruff check . && uv run ruff format --check .
 uv run python -m scripts.audit_data   # rebuilds docs/DATA_QUALITY.md
+
+cd ../frontend
+npm test                    # vitest: the event-stream parser, chat states, tracking, cards
+npm run build               # type-checks, then builds
+```
+
+The browser smoke test (log in, ask, preview, confirm, tracking) uses the real Genie and so LLM
+quota, about 5 requests. Run it on purpose, against a local or a deployed app:
+
+```bash
+cd frontend
+npx playwright install chromium     # once
+BASE_URL=http://localhost:5173 npx playwright test --project=desktop
+BASE_URL=https://<web-app>.vercel.app npx playwright test          # desktop and mobile
 ```
 
 ## Deploy to Vercel and Neon
@@ -252,7 +322,7 @@ from `.env`; the seed does not use them.
 | `JWT_SECRET` | a new random value: `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`. Changing it cancels every token |
 | `DB_POOL_SIZE` | `2` |
 | `DB_MAX_OVERFLOW` | `3` |
-| `CORS_ORIGINS` | `http://localhost:3000,http://localhost:5173,http://localhost:6274`, plus the web app's address later |
+| `CORS_ORIGINS` | `http://localhost:3000,http://localhost:5173,http://localhost:6274,https://<web-app>.vercel.app` (step 5) |
 | `GENIE_LLM_API_KEY` | your Groq key. Add the `GENIE_FALLBACK*` lines from [Talk to Genie](#talk-to-genie) too |
 
 `DIRECT_DATABASE_URL` is not needed on Vercel. The other settings have defaults;
@@ -274,6 +344,18 @@ How it runs there:
 - Rate limits count per client IP, which Vercel passes on in `X-Forwarded-For`. They are kept in each
   instance's memory, so they are approximate. See [DECISIONS.md](docs/DECISIONS.md).
 - Calls are limited to 120 seconds (`maxDuration` in `vercel.json`), leaving room for a Genie turn.
+
+**5. The web app,** as a second Vercel project from the same repo:
+- Add New, Project, the same repo. **Root Directory:** `frontend`. Vercel finds Vite;
+  `frontend/vercel.json` sends every page to `index.html`, so reloading `/profile` works.
+- **Environment variable:** `VITE_API_URL` = `https://<project>.vercel.app` (the backend, no
+  trailing slash). It is built into the page, so redeploy after changing it.
+- Deploy, then add the web app's production address to the backend's `CORS_ORIGINS` and redeploy
+  the backend. Only that address is allowed: Vercel's preview addresses are not.
+- Run `uv run alembic upgrade head` from step 2 again (migrations 0003 to 0006), and create the
+  demo accounts on Neon with the same two URLs exported:
+  `uv run python -m scripts.demo_users`.
+- Check it in an incognito window: "Try instantly", ask for a dish, confirm, and watch the order.
 
 ### Fallback: Render, with Docker
 

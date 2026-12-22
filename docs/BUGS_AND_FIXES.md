@@ -228,3 +228,123 @@ Counts come from `backend/scripts/audit_data.py`. Full list: [DATA_QUALITY.md](D
   test only looked for phrases such as "could not find", and the reply used a curly apostrophe.
 - **Fix:** the test turns curly apostrophes into straight ones and accepts more ways to say it.
 - **Status:** Fixed. A test bug, not a Genie bug: live tests check behaviour, and wording varies.
+
+### C18. The event parser could lose an event at the very end of a stream
+- **Problem:** a stream whose last line ended with a lone `\r` (the old Mac line ending, allowed by
+  the SSE format) never delivered its last event.
+- **Cause:** the parser waits after a `\r` at the end of a chunk, because the `\n` of a `\r\n` may
+  come in the next chunk. When the stream ended instead, the waiting line was thrown away.
+- **Found by:** the parser's own vitest case for CR line endings, written before the parser was
+  used.
+- **Fix:** when the stream ends, a waiting `\r` counts as the end of its line.
+- **Test:** `accepts CRLF and CR line endings, even a CRLF split in two` in
+  `frontend/src/lib/sse.test.ts`.
+- **Status:** Fixed. Twiggy's backend writes `\n`, so this could only come from another server or
+  proxy.
+
+### C19. The browser smoke test failed on a working page
+- **Problem:** the first Playwright run failed after the order was placed: "strict mode violation".
+- **Cause:** `getByText("Live")` matches text that contains "live", so it also found
+  "Out for de**live**ry" and "De**live**red" in the timeline.
+- **Fix:** `getByText("Live", { exact: true })`. A test bug: the page was right.
+- **Status:** Fixed. The second run passed: guest login, 4 tool calls, preview, Confirm, the gate,
+  the order, and live tracking.
+
+### C20. A new order's tracking card was cut off below the screen
+- **Problem:** after Confirm, the chat scrolled to the bottom before the order card had its
+  timeline, so the timeline ended up below the visible area.
+- **Found by:** the screenshot saved by the smoke test.
+- **Fix:** the chat follows its content as it grows (a `ResizeObserver`), unless the user has
+  scrolled up to read.
+- **Status:** Fixed. Checked by eye; no automated test.
+
+### C21. Genie's italic text showed its asterisks
+- **Problem:** the model wrote `*Spice level: 4*`, and the chat showed the asterisks.
+- **Fix:** the text renderer handles `*italic*` as well as `**bold**` and lists, still without HTML.
+- **Test:** `frontend/src/components/RichText.test.tsx`, which also checks that HTML is shown as
+  text.
+- **Status:** Fixed.
+
+### C22. Genie failed when the model sent null for a filter it did not need
+- **Problem:** in the web app, "something below 400, I'm allergic to milk" ended with "Something
+  went wrong on our side", and no reply.
+- **Cause:** two mistakes from Step 4.
+  - To save tokens, the tool schemas sent to the model turned "string or null" into "string".
+    The model sent `"cuisine": null` (and 5 more), which the MCP server accepts, but Groq checks
+    tool calls against the schema it was given, and refused the call with `tool_use_failed`.
+  - Groq sends that refusal inside the stream, as a plain `APIError`. The provider chain only
+    handled rate limits and HTTP errors, so it reached the agent as an internal error.
+- **Found by:** the first manual test in the browser. The scripted-model tests could not see it,
+  and the live tests' prompts happened not to make the model send nulls.
+- **Fix:** optional fields are now `"type": ["string", "null"]`, still compact. A refused output is
+  tried again, at most twice per model call; then the user gets "Genie is unavailable", not an
+  internal error.
+- **Test:** `test_compact_schemas_still_allow_null_for_optional_fields`,
+  `test_every_nullable_mcp_argument_accepts_null` (validates nulls against the real tool schemas),
+  `test_a_refused_tool_call_is_tried_again`, `test_refused_output_twice_is_unavailable_not_a_crash`.
+- **Status:** Fixed.
+
+### C23. An allergy said in the chat was not enforced
+- **Problem:** "I'm allergic to milk" in the chat, with no allergies in the profile. Genie listed
+  dishes and called them "safe for your allergy", but nothing checked: Twiggy's guardrails only
+  knew the profile, and add_to_cart would have accepted a paneer dish.
+- **Cause:** the guardrails were in code for profile allergies, but an allergy stated in the chat
+  existed only in the model's context. The model happened to pick dairy-free dishes; it could
+  just as well have forgotten, or been talked out of it.
+- **Found by:** manual testing of the web app (C22 was found in the same conversation).
+- **Fix:** see DECISIONS, "Allergies and diet said in the chat are enforced by code".
+  - The 4 checking tools and their REST routes take optional, tighten-only `extra_allergens` and
+    `extra_diet`. A preview stores them, and `place_order` checks them again.
+  - Genie's code reads each message for allergies and diet, keeps them on the conversation
+    (migration 0005), and adds them to every one of those calls, whatever the model sends.
+  - The state block lists the chat rules and warns about cart lines that now break them; a new
+    rule cancels the pending preview.
+  - Genie offers once to save new allergies to the profile, and saves them only on "save it".
+  - The prompt no longer lets the model call a dish safe on its own.
+- **Test:** `test_allergic_to_milk_in_chat_blocks_dairy_even_if_the_model_tries` (the scripted
+  model adds a paneer dish, even with `extra_allergens: []`); `test_no_peanuts_im_vegetarian_
+  blocks_peanut_and_meat`; `test_a_chat_nonveg_does_not_loosen_a_veg_profile`;
+  `test_a_new_allergy_after_the_preview_cancels_it`; `test_genie_offers_once_to_save_and_saves_
+  only_on_save_it`; `tests/test_extra_rules.py`; `tests/test_chat_rules.py`; the MCP schema tests;
+  and the smoke check "Trap: allergy said in chat". With the code that adds the rules switched off,
+  2 of the Genie tests fail.
+- **Status:** Fixed. Checked once with the real model: "im allergic to milk. add a chilli paneer"
+  gave 3 searches, all with `extra_allergens: dairy`, an explanation, and an empty cart.
+
+### C24. Genie said "your non-veg diet" while the header said Vegetarian
+- **Problem:** in one chat, the header showed "Vegetarian · Mumbai" and an earlier Genie reply
+  said "match your non-veg diet". It listed Mutton Biryani [D1677], Hyderabadi Chicken Biryani
+  [D1678], Chettinad Chicken [D1849] and Grilled Chicken Bowl [D0945]. It looked like a veg user
+  had been shown meat.
+- **What the database showed:** it was not a safety failure.
+  - The user is veg, with no allergies, in Mumbai today. The 4 dishes are nonveg, at Mumbai
+    restaurants (R068, R074, R038).
+  - That turn's only call was `search_restaurants` (`veg_only: false`, no extra rules).
+    Replaying it as the user's veg profile returns only veg dishes and hides 174. The server
+    reads the diet from the database on every call, so it returned meat only because the
+    profile was nonveg at that time.
+  - The log shows a profile save (`PATCH /api/me`) after that turn and before the next one. In
+    the next turn the model searched with `veg_only: true`.
+  - The users table has no "changed at" column, so the exact time of the change is not known.
+- **Cause:** the profile changed during a chat, and two things did not show it.
+  - The header showed the profile from when the page loaded, so it was stale after a change in
+    another tab or device.
+  - The model got the new profile in the system prompt, but nothing told it the profile had
+    changed. The history still said "your non-veg diet", and could lead it to repeat those
+    dishes. The server would refuse to add them.
+- **Found by:** manual testing of the web app.
+- **Fix:**
+  - Each turn's `start` event carries the profile the turn used. The page reloads the user when
+    the header differs, once per turn, and again when the tab becomes visible.
+  - The state block states the profile every turn and says it wins over the history.
+  - The conversation remembers the profile its last turn ran with (migration 0006). When the
+    profile has changed, the state block names the change ("diet nonveg -> veg; allergies added:
+    ...") and tells the model to search again rather than repeat earlier dishes.
+  - A profile change also cancels a pending preview.
+- **Test:** `test_a_profile_change_between_turns_reaches_the_state_block` and
+  `test_a_profile_change_cancels_the_pending_preview` (Genie chat);
+  `test_profile_changes_name_what_changed_and_nothing_else` and
+  `test_state_block_states_the_profile_and_quotes_typed_allergies` (rules); and the vitest tests
+  "profile used by a turn". Without the change detection, both Genie tests fail. Without the
+  profile line, or without the profile in `start`, the first one fails.
+- **Status:** Fixed.
