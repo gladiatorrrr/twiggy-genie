@@ -3,7 +3,7 @@
   "regions": ["sin1"],
   "functions": {
     "app/main.py": {
-      "maxDuration": 60,
+      "maxDuration": 120,
       "excludeFiles": "{tests/**,scripts/**,alembic/**,alembic.ini,start.sh,.venv/**,.pytest_cache/**,.ruff_cache/**}"
     }
   }
