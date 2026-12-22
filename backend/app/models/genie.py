@@ -23,6 +23,12 @@ class GenieConversation(Base):
     turn_count: Mapped[int] = mapped_column(default=0)
     # The latest preview_order result shown to the user, and the turns it was shown and asked in.
     pending_preview: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # Allergies and diet the user stated in this chat, found by code (genie/chat_rules.py).
+    # Only ever added to, unless the user says one is wrong. Sent with every safety-checked tool.
+    chat_rules: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # The profile (diet, allergies, city, budget) the last turn ran with. When it differs from
+    # the profile now, the state block says so: earlier replies in the history used the old one.
+    profile_seen: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     # Set while a turn runs, so two turns of one conversation cannot interleave.
     busy_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

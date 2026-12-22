@@ -32,4 +32,6 @@ class User(Base):
     lat: Mapped[float] = mapped_column(Float)
     lng: Mapped[float] = mapped_column(Float)
     is_eval_user: Mapped[bool] = mapped_column(default=False)
+    # Made by "Try instantly" in the web app: no password, one browser's own account.
+    is_guest: Mapped[bool] = mapped_column(default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

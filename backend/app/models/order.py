@@ -3,6 +3,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, Index, String, func
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -22,6 +23,8 @@ class OrderConfirmation(Base):
         ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
     cart_hash: Mapped[str] = mapped_column(String(64))
+    # Rules sent with the preview (a chat's allergies or diet), checked again when ordering.
+    extra_rules: Mapped[dict | None] = mapped_column(JSONB)
     total: Mapped[int]  # rupees
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -52,6 +55,8 @@ class Order(Base):
     eta_minutes: Mapped[int]
     placed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Fixed when the order is placed, so changing the setting never moves an order's timeline.
+    simulator_speed: Mapped[float] = mapped_column(Float, default=1, server_default="1")
 
     restaurant: Mapped[Restaurant] = relationship()
     items: Mapped[list["OrderItem"]] = relationship(order_by="OrderItem.dish_id")
