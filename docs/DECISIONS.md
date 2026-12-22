@@ -1,0 +1,209 @@
+# Decisions
+
+One short entry per design trade-off, appended to at each step. Source material for
+ARCHITECTURE.md.
+
+## Step 1: Foundation
+
+### Clean descriptions with an allowlist
+- **Decision:** a description that is not exactly the dataset's standard sentence is replaced with
+  that sentence. The raw text stays in the database and is never returned.
+- **Alternatives:** remove known injection phrases; ask an LLM to judge the text.
+- **Why:** a list of phrases misses new wording, and an LLM can be fooled by the text it judges.
+
+### Keep inferred allergens separate from raw ones
+- **Decision:** `dishes.allergens` stays exactly as in the dataset. Fish goes in
+  `dishes.inferred_allergens`, and every check uses both.
+- **Alternatives:** edit the raw list; ignore the missing fish tag.
+- **Why:** we can always show what the restaurant said and what we added, and stay safe.
+
+### Store unknown allergens instead of rejecting them
+- **Decision:** unrecognised words go to `users.other_allergens`, and responses warn about them.
+- **Alternatives:** return 422; drop them silently.
+- **Why:** a 422 could break the graders' token request. Dropping an allergy silently is dangerous.
+
+### Reject unknown cities
+- **Decision:** 422 listing valid cities, after trying aliases such as Bombay and Bangalore.
+- **Alternatives:** accept any text; fall back to a default city.
+- **Why:** with no restaurants there, nothing would work, and a guessed city would be wrong.
+
+### Hash passwords with Argon2
+- **Decision:** `argon2-cffi`.
+- **Alternatives:** passlib with bcrypt.
+- **Why:** passlib is no longer maintained.
+
+### Take token lifetimes from the environment
+- **Decision:** login tokens last 24 hours and eval tokens 7 days, both configurable.
+- **Alternatives:** fixed values; refresh tokens; tokens stored in the database.
+- **Why:** graders need a token that outlives a test session. Refresh tokens add work we do not need.
+- **Cost:** a stolen token works until it expires.
+
+### Count rate limits in memory
+- **Decision:** a per-IP counter, only on `/api/auth/*` and `/api/eval/token`.
+- **Alternatives:** Redis; limits on every route.
+- **Why:** one server needs no extra service. Limits elsewhere could block the graders' agent.
+- **Cost:** counts reset on restart and are not shared between processes.
+
+### Use a synchronous database layer
+- **Decision:** ordinary SQLAlchemy sessions; FastAPI runs the routes in threads.
+- **Alternatives:** async SQLAlchemy.
+- **Why:** simpler to read and debug, and the database is not the bottleneck here.
+
+## Step 2: Commerce API
+
+### Put rules in services
+- **Decision:** every rule is in `services/`. REST calls it now and MCP will call it later.
+- **Alternatives:** rules in routes, or in the agent's prompt.
+- **Why:** an agent that ignores its prompt still cannot get past code.
+
+### Enforce the confirmation id in code
+- **Decision:** `place_order` needs a random id that only `preview_order` creates. It lasts 10
+  minutes, works once, and is tied to the user and a hash of the cart, prices, address and budget.
+  A new preview replaces the old one.
+- **Alternatives:** tell the agent to confirm first; accept `confirmed=true`.
+- **Why:** an agent can make up a flag, but not this id.
+- **Limit:** code proves a preview happened, not that the user saw it.
+
+### Lock the user's row
+- **Decision:** every cart or order change first locks the user's row. A unique constraint on
+  `orders.confirmation_id` is the backup.
+- **Alternatives:** lock only the confirmation row; rely only on the constraint.
+- **Why:** one lock covers double orders and simultaneous cart changes.
+- **Cost:** one user's changes never run in parallel.
+
+### Check safety on add, preview and place
+- **Decision:** diet and allergens are checked all three times, with no override.
+- **Alternatives:** check only on add.
+- **Why:** the profile can change in between.
+
+### Ask again above ₹2,000 or above the budget
+- **Decision:** `place_order` refuses until `acknowledge_high_value` or `acknowledge_over_budget`
+  is sent; both, if both apply. Exactly ₹2,000 or exactly the budget needs nothing extra.
+- **Alternatives:** block over-budget orders; only warn.
+- **Why:** a user may knowingly spend more, but never by accident.
+
+### Refuse restaurants in another city at preview
+- **Decision:** with `ALLOW_CROSS_CITY_ORDERS=false` (default), adding works with an `OUT_OF_CITY`
+  warning, then preview and place refuse. With `true` there is only the warning.
+- **Alternatives:** refuse the add; allow everything.
+- **Why:** the graders add D0001 (Bengaluru), and we do not know their test user's city. An add-only
+  test works, no order crosses the country, and the flag can change this without new code.
+
+### Do not enforce opening hours by default
+- **Decision:** `ENFORCE_OPEN_HOURS=false`. Results show `open_hours` and `open_now`, with a warning
+  outside hours. `is_open: false` always blocks.
+- **Alternatives:** always enforce hours.
+- **Why:** nothing in the dataset is open from 02:00 to 10:00 IST, so every order would fail then.
+
+### Estimate travel from straight-line distance
+- **Decision:** ETA = slowest dish's preparation + distance x 1.3 at 25 km/h, rounded up. Both
+  numbers are settings.
+- **Alternatives:** a maps API; adding up preparation times.
+- **Why:** no key, cost or network failure, and tests give the same answer every time. A kitchen
+  cooks dishes at the same time.
+
+### Compute order status from the clock
+- **Decision:** accepted at 1 minute, preparing at 2, out for delivery when preparation ends,
+  delivered at the ETA. Cancelling is allowed until preparation starts.
+- **Alternatives:** a background job that updates a status column.
+- **Why:** nothing can crash or fall behind.
+- **Cost:** changing `SIMULATOR_SPEED` also changes existing orders. At 10, the cancel window is 12
+  seconds.
+
+### Charge only dish prices
+- **Decision:** the total is the sum of dish prices.
+- **Alternatives:** add delivery fees and taxes.
+- **Why:** the dataset has neither, and "under ₹300" should mean the price the user saw.
+
+### Filter searches in Python
+- **Decision:** load the user's city (about 500 dishes) in one query, then apply plain Python rules.
+- **Alternatives:** build the filters in SQL.
+- **Why:** easy to read, and the same rules explain empty results in `no_results_reason`.
+- **Cost:** with far more data, the filters should move into SQL.
+
+### Give every error one shape
+- **Decision:** every failure, including login, validation and unexpected errors, is
+  `{"code", "message", "details"}`. Codes never change; the README lists them.
+- **Alternatives:** FastAPI's default formats, which differ by error type.
+- **Why:** the agent handles one format, can recover from the message, and tests rely on the code.
+
+### Report both missing acknowledgements at once
+- **Decision:** if a total is high and also over budget, return `HIGH_VALUE_ACK_REQUIRED` with both
+  in `details.required_acks`.
+- **Alternatives:** one error at a time.
+- **Why:** the user is asked once, not twice.
+
+### Clean allergies we do not recognise
+- **Decision:** keep lower-case letters, numbers, spaces and hyphens, at most 40 characters each and
+  10 entries. Warnings label the text as user-provided data. If nothing readable is left, or there
+  are more than 10, a placeholder is stored so the user is still warned.
+- **Alternatives:** store the text as typed; reject it.
+- **Why:** this text reaches an LLM, so it could carry instructions.
+- **Limit:** plain words can still read like an instruction, so the label matters too. Real
+  protection is that code, not the agent, enforces the rules.
+
+### Answer the same for unknown and other users' ids
+- **Decision:** both give `CONFIRMATION_INVALID`, or `ORDER_NOT_FOUND` for orders.
+- **Alternatives:** a "not yours" error.
+- **Why:** a different answer would reveal that the id exists.
+
+### Keep search results small
+- **Decision:** 5 restaurants with 3 dishes each, in a short form (about 3.3 KB). At most 20
+  restaurants. The menu has the full details.
+- **Alternatives:** full details for more results (15 KB before this change).
+- **Why:** an agent reads every result on every turn, so size costs money and time.
+
+### Test the tests
+- **Decision:** break behaviours on purpose and check that a test fails.
+- **Alternatives:** rely on coverage.
+- **Why:** with 99% coverage, the tests still missed 18 of 31 breaks. Coverage shows that code ran,
+  not that anyone checked the result.
+
+## Step 3: MCP server
+
+### Mount MCP in the same app
+- **Decision:** `/mcp` is served by the FastAPI app, and each tool only calls a service.
+- **Alternatives:** a separate MCP service that calls the REST API.
+- **Why:** one deployment and one set of rules, so the two can never disagree.
+
+### Keep no sessions
+- **Decision:** stateless Streamable HTTP with plain JSON replies.
+- **Alternatives:** sessions with a live stream.
+- **Why:** carts live in the database, so there is nothing to remember. A restart cannot break a
+  connected client.
+- **Cost:** the server cannot push messages, so live tracking (G3) needs its own channel in Genie.
+
+### Check the token ourselves
+- **Decision:** a small wrapper checks the bearer token and returns 401 in our error shape.
+- **Alternatives:** the SDK's OAuth support.
+- **Why:** that needs an authorization server. Our tokens come from login or `/api/eval/token`, and
+  the REST API already checks them with the same function.
+- **Cost:** clients that only support OAuth, such as custom connectors on claude.ai, cannot connect.
+
+### Return errors as tool results
+- **Decision:** every failure in a tool is a result marked `isError`, with
+  `{code, message, details}`, including bad input and crashes.
+- **Alternatives:** protocol errors.
+- **Why:** the model reads tool results and can correct itself. It may never see a protocol error.
+- **Format:** the error is JSON in the text content only, never in `structuredContent`, which must
+  match the tool's output schema. See C12.
+
+### Check the browser origin, not the hostname
+- **Decision:** a request with an `Origin` that is not in `CORS_ORIGINS` gets 403. Requests without
+  one are allowed. The hostname is not checked.
+- **Alternatives:** the SDK's default, which answers only to localhost.
+- **Why:** desktop clients and scripts send no `Origin`. Every request needs a token anyway, and a
+  mistake in a hostname list would lock everyone out.
+
+### Scan sentences for allergens
+- **Decision:** block every known allergen named in unrecognised text, and keep the text as a
+  warning.
+- **Alternatives:** only warn; ask an LLM what the text means.
+- **Why:** blocking too much is an inconvenience, blocking too little is dangerous. Code gives the
+  same answer every time.
+
+### Update the database when the container starts
+- **Decision:** `start.sh` runs migrations and the seed, then starts one worker.
+- **Alternatives:** run them by hand, or in a separate deploy step.
+- **Why:** a new deployment works without extra steps, and both are safe to repeat.
+- **Cost:** a few seconds at each start. Several copies starting together could collide.
