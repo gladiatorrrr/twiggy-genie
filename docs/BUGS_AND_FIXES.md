@@ -181,3 +181,29 @@ Counts come from `backend/scripts/audit_data.py`. Full list: [DATA_QUALITY.md](D
   clients do. Rechecked with Inspector's own client: `CART_EMPTY` and `ALLERGEN_BLOCKED` now
   arrive whole, alternatives included.
 - **Status:** Fixed
+
+### C13. /mcp fails when the ASGI lifespan does not run
+- **Problem:** without the FastAPI lifespan, the MCP session manager never starts, and every `/mcp`
+  call returns 500: "Task group is not initialized. Make sure to use run()."
+- **Risk:** a host that skips the lifespan would serve the API but no MCP.
+- **Found by:** checking whether Vercel runs the lifespan, 2026-12-22. The app was served with the
+  uvicorn copy inside `vercel_runtime` 0.28.0, once with `lifespan="off"`.
+- **Fix:** none needed on Vercel or Render. Vercel's runtime uses `lifespan="auto"` and finishes it
+  before accepting connections. With that, 16 of 16 smoke checks pass.
+- **Status:** Not a bug on our hosts. Check this first if `/mcp` returns 500 somewhere new.
+
+### C14. The connection pool was too large for serverless
+- **Problem:** every process kept up to 15 database connections (5 + 10), fixed in code.
+- **Risk:** on Vercel, many instances each holding 15 connections, most of them idle.
+- **Found by:** preparing the Vercel deploy.
+- **Fix:** `DB_POOL_SIZE` and `DB_MAX_OVERFLOW` settings, 2 and 3 on Vercel. `0` means no pool.
+  Local and Render defaults are unchanged.
+- **Test:** `test_pool_size_zero_means_no_pool`
+- **Status:** Fixed
+
+### C15. Vercel would have run the function in the USA
+- **Problem:** Vercel functions default to `iad1` (Washington), while Neon is in Singapore.
+- **Risk:** every database query crossing the world, several per tool call.
+- **Found by:** reading Vercel's region docs while preparing the deploy.
+- **Fix:** `"regions": ["sin1"]` in `backend/vercel.json`. Hobby allows one region.
+- **Status:** Fixed. Check it under the deployment's Functions tab after the first deploy.

@@ -160,40 +160,75 @@ uv run ruff check . && uv run ruff format --check .
 uv run python -m scripts.audit_data   # rebuilds docs/DATA_QUALITY.md
 ```
 
-## Deploy to Render and Neon
+## Deploy to Vercel and Neon
 
-The container updates the database and loads the dataset each time it starts. Both are safe to
-repeat.
+The API and `/mcp` run as one Python function on Vercel. The database is Neon Postgres. Both are in
+Singapore: `backend/vercel.json` pins the function to `sin1`, which is AWS `ap-southeast-1`.
 
-1. **Push** this repo to GitHub.
-2. **Neon:** create a project in Singapore (AWS `ap-southeast-1`). Under Connect, copy the
-   connection string twice: with connection pooling on (the host contains `-pooler`) and off.
-3. **Render:** choose New, Blueprint, and select the repo. It reads `render.yaml` and asks for:
-   - `DATABASE_URL`: the pooled string
-   - `DIRECT_DATABASE_URL`: the other one
-4. **Wait** for the deploy to go live, then check it:
-   ```bash
-   curl https://<your-app>.onrender.com/health
-   cd backend && uv run python -m scripts.mcp_smoke https://<your-app>.onrender.com
-   ```
-5. **Later,** add the web app's address to `CORS_ORIGINS` in the Render dashboard.
+**1. Neon.** Create a project in AWS Singapore (`ap-southeast-1`), Postgres 16. Under Connect,
+copy the connection string twice: with connection pooling on (the host contains `-pooler`) and off.
+
+**2. Create the tables and load the dataset, from your laptop.** Vercel never does this. Run it once
+now, and again after any new migration. Both steps are safe to repeat. `read -s` keeps the
+passwords out of your shell history.
+
+```bash
+cd backend
+read -rs -p "Pooled URL: " DATABASE_URL && echo && export DATABASE_URL
+read -rs -p "Direct URL: " DIRECT_DATABASE_URL && echo && export DIRECT_DATABASE_URL
+uv run alembic upgrade head        # uses DIRECT_DATABASE_URL: migrations need no pooler
+uv run python -m scripts.seed      # uses DATABASE_URL
+unset DATABASE_URL DIRECT_DATABASE_URL
+```
+
+These override `DATABASE_URL` in your `.env`. The other settings, `JWT_SECRET` included, still come
+from `.env`; the seed does not use them.
+
+**3. Vercel.** Push the repo to GitHub. In Vercel choose Add New, Project, and import the repo.
+- **Root Directory:** `backend`. Vercel then finds FastAPI and the app in `pyproject.toml`
+  (`[tool.vercel] entrypoint = "app.main:app"`), and Python 3.12 in `.python-version`.
+- **Environment variables**, for Production:
+
+| Variable | Value |
+|---|---|
+| `DATABASE_URL` | the pooled Neon string |
+| `JWT_SECRET` | a new random value: `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`. Changing it cancels every token |
+| `DB_POOL_SIZE` | `2` |
+| `DB_MAX_OVERFLOW` | `3` |
+| `CORS_ORIGINS` | `http://localhost:3000,http://localhost:5173,http://localhost:6274`, plus the web app's address later |
+
+`DIRECT_DATABASE_URL` is not needed on Vercel. The other settings have defaults;
+[.env.example](.env.example) explains each one.
+
+**4. Deploy,** then check the production address, `https://<project>.vercel.app`. Other deployment
+addresses may ask for a Vercel login, so give graders the production one.
+
+```bash
+curl https://<project>.vercel.app/health
+cd backend && uv run python -m scripts.mcp_smoke https://<project>.vercel.app
+```
+
+How it runs there:
+- Vercel serves the app with uvicorn and runs the FastAPI lifespan before the first request, so the
+  MCP session manager is started. `/mcp` keeps no sessions, so any instance can answer any call.
+- Each instance keeps up to 5 database connections (`DB_POOL_SIZE` + `DB_MAX_OVERFLOW`) to Neon's
+  pooler, with prepared statements off. Set `DB_POOL_SIZE=0` to open one connection per request.
+- Rate limits count per client IP, which Vercel passes on in `X-Forwarded-For`. They are kept in each
+  instance's memory, so they are approximate. See [DECISIONS.md](docs/DECISIONS.md).
+- Calls are limited to 60 seconds (`maxDuration` in `vercel.json`).
+
+### Fallback: Render, with Docker
+
+`Dockerfile` and `render.yaml` still work. The container updates the database and loads the dataset
+each time it starts, so step 2 above is not needed.
+
+1. In Render choose New, Blueprint, and select the repo. It reads `render.yaml` and asks for
+   `DATABASE_URL` (pooled) and `DIRECT_DATABASE_URL` (direct). It generates `JWT_SECRET`.
+2. Check it with the same two commands, using `https://<your-app>.onrender.com`.
 
 Render's free plan sleeps after 15 minutes without traffic, and the next request then takes about a
-minute. Use a paid plan, or keep it awake, while the app is being graded.
-
-| Variable | Needed | Meaning |
-|---|---|---|
-| `DATABASE_URL` | yes | Postgres, pooled |
-| `DIRECT_DATABASE_URL` | for Neon | Postgres without the pooler, for migrations |
-| `JWT_SECRET` | yes | Signs tokens. Render generates it. Changing it cancels every token |
-| `CORS_ORIGINS` | for browsers | Websites allowed to call the API and `/mcp`, separated by commas |
-| `PORT` | no | Set by Render |
-
-The other settings have defaults; [.env.example](.env.example) explains each one.
-
-Health check: `/health`, which also checks the database. `start.sh` runs uvicorn with
-`--proxy-headers --forwarded-allow-ips "*"`, because Render's proxy passes on the real client IP and
-https. Without them, all users would share one rate limit. Use one worker: limits are kept in memory.
+minute. `start.sh` runs uvicorn with `--proxy-headers --forwarded-allow-ips "*"`, because Render's
+proxy passes on the real client IP and https, and with one worker, because limits are kept in memory.
 
 ## Docs
 

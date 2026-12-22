@@ -207,3 +207,49 @@ ARCHITECTURE.md.
 - **Alternatives:** run them by hand, or in a separate deploy step.
 - **Why:** a new deployment works without extra steps, and both are safe to repeat.
 - **Cost:** a few seconds at each start. Several copies starting together could collide.
+
+## Deploy: Vercel
+
+### Host on Vercel, keep Render as a fallback
+- **Decision:** the API and `/mcp` run as one Python function on Vercel Hobby, in `sin1`
+  (Singapore), next to Neon in `ap-southeast-1`. `Dockerfile` and `render.yaml` stay, documented as
+  the fallback.
+- **Alternatives:** Render's free plan.
+- **Why:** Render's free plan sleeps after 15 minutes and takes about a minute to wake, which a
+  grader's first call would hit. Vercel's default region is `iad1` (Washington), which would add a
+  round trip across the world to every query.
+- **Cost:** no long-running process: nothing may run between requests. Nothing does: order status
+  is computed from the clock.
+
+### Rely on Vercel's lifespan to start MCP
+- **Decision:** no change. `/mcp` needs the FastAPI lifespan to start the MCP session manager.
+- **Alternatives:** start it lazily on the first `/mcp` request.
+- **Why:** Vercel's runtime (`vercel_runtime` 0.28.0) serves ASGI apps with its own copy of uvicorn,
+  `lifespan="auto"`, and uvicorn finishes lifespan startup before it accepts connections. Proved
+  locally with that uvicorn and Vercel's settings: with the lifespan, 16 of 16 smoke checks pass;
+  without it, `/mcp` returns 500 (C13). A lazy start would be code that never runs.
+
+### Migrate and seed from a laptop
+- **Decision:** on Vercel, migrations and the seed are run by hand against Neon, from the README.
+- **Alternatives:** run them when a function starts, as `start.sh` does on Render; a build step.
+- **Why:** many instances can start at once and would race. A build step would need the database
+  password at build time.
+- **Cost:** a new migration needs a manual step before its deploy.
+
+### Keep a small pool per instance
+- **Decision:** `DB_POOL_SIZE=2` and `DB_MAX_OVERFLOW=3` on Vercel, so at most 5 connections per
+  instance, to Neon's pooler, with prepared statements off. `0` turns pooling off.
+- **Alternatives:** no pool, so a new connection for every request; the local 5 + 10.
+- **Why:** one instance serves several requests at once, and a new TLS connection to Neon costs a
+  round trip or more per request. Neon's pooler accepts thousands of clients, so a few per instance
+  are safe.
+
+### Accept approximate rate limits on Vercel
+- **Decision:** limits stay in memory, counted per client IP. Vercel sets `X-Forwarded-For` to the
+  client's IP, and its uvicorn trusts it, because the proxy connects from 127.0.0.1. Checked locally:
+  with a limit of 2, a third request from one IP got 429 while another IP still got 200.
+- **Limitation:** each instance counts on its own and forgets on a cold start. With N instances, a
+  client can make up to N times the limit, and a new instance starts from zero.
+- **Alternatives:** a shared store such as Upstash Redis.
+- **Why:** the limits only slow down token and login floods; they protect no data. A shared store is
+  another service to run, and if it failed, logins would fail with it.
