@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.core import ids
 from app.core.errors import AppError, ErrorCode
 from app.core.guardrails import Extra
 from app.models import Cart, CartItem, Dish, User
@@ -95,7 +96,7 @@ def clear_cart(db: Session, user: User) -> CartResponse:
 
 def change_cart(db: Session, user: User, change: CartChange) -> CartResponse:
     lock_user(db, user)
-    dish = db.get(Dish, change.dish_id.strip().upper())
+    dish = db.get(Dish, ids.dish_id(change.dish_id))  # d1216, D01216 -> D1216
     if dish is None:
         raise AppError(
             ErrorCode.DISH_NOT_FOUND,

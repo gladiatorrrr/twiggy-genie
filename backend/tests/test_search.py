@@ -273,3 +273,11 @@ def test_menu_unknown_restaurant(client, eval_user):
 def test_menu_in_another_city_warns(client, eval_user):
     menu = client.get("/api/restaurants/R001/menu", headers=eval_user(city="Mumbai")).json()
     assert "OUT_OF_CITY" in [w["code"] for w in menu["warnings"]]
+
+
+def test_rest_menu_and_cart_accept_loose_ids(client, eval_user):
+    headers = eval_user(city="Bengaluru")
+    menu = client.get("/api/restaurants/r0049/menu", headers=headers)
+    assert menu.status_code == 200 and menu.json()["restaurant"]["id"] == "R049"
+    cart = client.post("/api/cart/items", json={"dish_id": "d01216"}, headers=headers)
+    assert cart.status_code == 200 and cart.json()["items"][0]["dish"]["id"] == "D1216"

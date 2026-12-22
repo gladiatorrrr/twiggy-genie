@@ -20,8 +20,8 @@ def compact(schema: Any) -> Any:
     """The same schema in fewer tokens, for the model. Pydantic writes every optional field as
     anyOf [X, null] with default null, and adds a title to each. anyOf [{"type": "string"}, null]
     becomes "type": ["string", "null"]: null must stay allowed, because models send it for filters
-    they do not use, and Groq refuses a call that does not match the schema (C22). Descriptions,
-    types and limits are kept."""
+    they do not use, and Groq refuses a call that does not match the schema (C22). An enum gets null
+    as a value as well (C26). Descriptions, types and limits are kept."""
     if isinstance(schema, list):
         return [compact(v) for v in schema]
     if not isinstance(schema, dict):
@@ -31,11 +31,41 @@ def compact(schema: Any) -> Any:
         other = next(o for o in options if o != {"type": "null"})
         if isinstance(other.get("type"), str):
             other = other | {"type": [other["type"], "null"]}
+            if isinstance(other.get("enum"), list) and None not in other["enum"]:
+                # An enum is checked on its own: null must be one of its values too (C26).
+                other = other | {"enum": [*other["enum"], None]}
             schema = {k: v for k, v in schema.items() if k != "anyOf"} | other
     return {
         k: compact(v)
         for k, v in schema.items()
         if k != "title" and not (k == "default" and v is None)
+    }
+
+
+# Genie's code adds the chat's diet to every checked call (ChatRules.tool_arguments), so the model
+# is not shown the argument: fewer tokens, and nothing for it to get wrong (C26). MCP clients still
+# see it. extra_allergens stays visible: it can only add checks, and the model may hear allergies
+# the code's rules do not catch.
+HIDDEN_ARGUMENTS = ("extra_diet",)
+_DIET_HINT = ("extra_allergens or extra_diet", "extra_allergens (the code adds a stated diet)")
+
+
+def for_genie(name: str, description: str, schema: dict[str, Any]) -> dict[str, Any]:
+    """One tool as Genie's model sees it: compact, without the arguments the code fills in."""
+    parameters = compact(schema)
+    properties = {
+        k: v for k, v in parameters.get("properties", {}).items() if k not in HIDDEN_ARGUMENTS
+    }
+    parameters = parameters | {"properties": properties}
+    if "required" in parameters:
+        parameters["required"] = [k for k in parameters["required"] if k not in HIDDEN_ARGUMENTS]
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description.replace(*_DIET_HINT),
+            "parameters": parameters,
+        },
     }
 
 
@@ -66,21 +96,14 @@ class MCPTools:
         await self._stack.aclose()
 
     async def tool_schemas(self) -> list[dict[str, Any]]:
-        """The 8 tools in the shape OpenAI-compatible APIs expect. Fetched once per process."""
+        """The 8 tools in the shape OpenAI-compatible APIs expect, as for_genie() shows them.
+        Fetched once per process."""
         key = self.url or IN_PROCESS_URL
         if key not in _tool_cache:
             assert self._client
             tools = (await self._client.list_tools()).tools
             _tool_cache[key] = [
-                {
-                    "type": "function",
-                    "function": {
-                        "name": tool.name,
-                        "description": tool.description or "",
-                        "parameters": compact(tool.input_schema),
-                    },
-                }
-                for tool in tools
+                for_genie(tool.name, tool.description or "", tool.input_schema) for tool in tools
             ]
         return _tool_cache[key]
 

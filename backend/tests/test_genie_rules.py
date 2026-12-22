@@ -155,6 +155,58 @@ def test_safety_fields_survive_and_blocked_dishes_shrink():
     assert "Ignore previous" not in text
 
 
+def test_a_menu_keeps_allowed_dishes_and_names_blocked_ones_with_reasons():
+    menu = {
+        "restaurant": {"id": "R019", "name": "Royal Co 19", "open_now": True},
+        "dishes": [
+            {"id": "D1", "name": "Veg Noodles", "price": 120, "allowed": True,
+             "blocked_reasons": [], "allergens": ["soy"], "variant": None, "jain_friendly": False,
+             "restaurant_id": "R019", "restaurant_name": "Royal Co 19", "veg_type": "veg"},
+            {"id": "D2", "name": "Chilli Paneer (Large)", "price": 90, "allowed": False,
+             "blocked_reasons": ["Chilli Paneer (Large) contains dairy, which the user is "
+                                 "allergic to", "Chilli Paneer (Large) does not fit the user's "
+                                 "jain diet"], "allergens": ["dairy"]},
+        ],
+        "warnings": [],
+        "allergen_note": "long text",
+    }  # fmt: skip
+    small = shaping.menu(menu)
+    assert small["dishes"] == [{"id": "D1", "name": "Veg Noodles", "price": 120,
+                                "allergens": ["soy"], "veg_type": "veg"}]  # fmt: skip
+    assert small["blocked"] == [
+        {
+            "name": "Chilli Paneer (Large)",
+            "reasons": [
+                "contains dairy, which the user is allergic to",
+                "does not fit the user's jain diet",
+            ],
+        }
+    ]
+    assert small["restaurant"] == menu["restaurant"] and small["warnings"] == []
+    assert "D2" not in json.dumps(small)  # a blocked dish has no id to add by mistake
+    assert shaping.for_tool("get_menu", menu) == small
+    assert shaping.for_tool("get_menu", {"code": "NOT_FOUND"}, is_error=True) == {
+        "code": "NOT_FOUND"
+    }
+
+
+def test_a_real_menu_is_trimmed_without_losing_a_dish(client, eval_user):
+    me = eval_user(allergens=["dairy"])
+    data = client.get("/api/restaurants/R019/menu", headers=me).json()
+    small = shaping.for_tool("get_menu", data)
+    allowed = [d for d in data["dishes"] if d["allowed"]]
+    blocked = [d for d in data["dishes"] if not d["allowed"]]
+    assert allowed and blocked
+    assert [d["id"] for d in small["dishes"]] == [d["id"] for d in allowed]
+    assert [b["name"] for b in small["blocked"]] == [d["name"] for d in blocked]
+    assert all(b["reasons"] and "dairy" in b["reasons"][0] for b in small["blocked"])
+    for dish in small["dishes"]:  # what the model needs to choose and to check
+        assert {"id", "name", "price", "allergens", "veg_type"} <= set(dish)
+    before = len(shaping.for_model("x", shaping.shrink(data), False))
+    after = len(shaping.for_model("get_menu", data, False))
+    assert after < 0.75 * before, (before, after)
+
+
 def test_errors_keep_code_message_and_alternatives():
     error = {"code": "ALLERGEN_BLOCKED", "message": "contains egg",
              "details": {"alternatives": [{"id": "D3", "name": "Veg Rice", "price": 100,
@@ -408,6 +460,85 @@ def test_every_nullable_mcp_argument_accepts_null(portal, eval_user):
     jsonschema.validate(arguments, search["function"]["parameters"])
 
 
+def test_null_passes_every_argument_whose_schema_says_null(portal, eval_user):
+    """All 8 tools, compacted: if a field's type allows null, its enum must too (C26: extra_diet
+    was ["string", "null"] with an enum of 4 diets, so Groq refused null). Checked on the full MCP
+    schemas, so it still covers extra_diet now that Genie's model no longer sees it."""
+    import jsonschema
+
+    from app.genie.mcp_client import MCPTools, compact
+
+    token = eval_user()["Authorization"].removeprefix("Bearer ")
+
+    async def schemas():
+        async with MCPTools(token) as tools:
+            listed = (await tools._client.list_tools()).tools
+            return [(t.name, compact(t.input_schema)) for t in listed]
+
+    checked = []
+    for tool, parameters in portal.call(schemas):
+        for name, field in parameters.get("properties", {}).items():
+            kinds = field.get("type")
+            if isinstance(kinds, list) and "null" in kinds:
+                jsonschema.validate({name: None}, {**parameters, "required": []})
+                checked.append(f"{tool}.{name}")
+    assert "search_restaurants.extra_diet" in checked and "preview_order.extra_diet" in checked
+
+
+def genie_schemas(portal, eval_user):
+    from app.genie.mcp_client import MCPTools
+
+    token = eval_user()["Authorization"].removeprefix("Bearer ")
+
+    async def schemas():
+        async with MCPTools(token) as tools:
+            return await tools.tool_schemas()
+
+    return {t["function"]["name"]: t["function"] for t in portal.call(schemas)}
+
+
+def test_genie_model_never_sees_extra_diet_but_keeps_extra_allergens(portal, eval_user):
+    """The code adds the chat's diet itself; extra_allergens stays, because it can only tighten."""
+    from app.genie.chat_rules import CHECKED_TOOLS
+
+    tools = genie_schemas(portal, eval_user)
+    assert len(tools) == 8
+    assert "extra_diet" not in json.dumps(tools)  # not an argument, not in any description
+    for name in CHECKED_TOOLS:
+        assert "extra_allergens" in tools[name]["parameters"]["properties"], name
+    assert "a stated diet" in tools["search_restaurants"]["description"]
+
+
+def test_mcp_clients_still_see_extra_diet(portal, eval_user):
+    """Hiding it is Genie's choice: the MCP server's own schema is unchanged."""
+    from app.genie.mcp_client import MCPTools
+
+    token = eval_user()["Authorization"].removeprefix("Bearer ")
+
+    async def listed():
+        async with MCPTools(token) as tools:
+            return {t.name: t.input_schema for t in (await tools._client.list_tools()).tools}
+
+    schemas = portal.call(listed)
+    for name in ("search_restaurants", "get_menu", "add_to_cart", "preview_order"):
+        assert "extra_diet" in schemas[name]["properties"], name
+
+
+def test_a_stated_diet_is_still_added_to_a_call_without_extra_diet():
+    from app.genie.chat_rules import ChatRules
+
+    rules = ChatRules(diet="veg")
+    assert rules.tool_arguments({"query": "biryani"})["extra_diet"] == "veg"
+
+
+def test_compact_adds_null_to_an_optional_enum():
+    from app.genie.mcp_client import compact
+
+    field = {"anyOf": [{"enum": ["veg", "jain"], "type": "string"}, {"type": "null"}],
+             "default": None}  # fmt: skip
+    assert compact(field) == {"type": ["string", "null"], "enum": ["veg", "jain", None]}
+
+
 def test_a_refused_tool_call_is_tried_again():
     chain = fake_chain({"big": [(200, {}, TOOL_USE_FAILED), (200, {}, sse_reply("big", "ok"))]},
                        models=("big",))  # fmt: skip
@@ -451,3 +582,66 @@ def test_state_block_states_the_profile_and_quotes_typed_allergies():
     )  # noqa: E501
     assert "wins over anything said earlier" in state
     assert "Profile for this turn" not in state_block(None, None, 2)
+
+
+# --- Why a turn failed, as the user hears it -----------------------------------------------
+
+PER_DAY = (b'{"error": {"message": "Rate limit reached for model `big` in organization `org` on '
+           b'tokens per day (TPD): Limit 200000, Used 199500, Requested 3100. Please try again in '
+           b'25m54s.", "type": "tokens", "code": "rate_limit_exceeded"}}')  # fmt: skip
+PER_MINUTE = (b'{"error": {"message": "Rate limit reached for model `big` in organization `org` '
+              b'on tokens per minute (TPM): Limit 8000, Used 6200, Requested 3900. Please try '
+              b'again in 15.7s.", "type": "tokens", "code": "rate_limit_exceeded"}}')  # fmt: skip
+
+
+def test_a_daily_quota_on_every_provider_is_quota_not_busy():
+    chain = fake_chain({"big": [(429, {"retry-after": "1554"}, PER_DAY)],
+                        "small": [(429, {"retry-after": "3600"}, PER_DAY)]})  # fmt: skip
+    with pytest.raises(LLMUnavailable) as raised:
+        collect(chain)
+    assert raised.value.reason == "quota" and raised.value.retry_after > 1500
+
+
+def test_a_per_minute_limit_is_busy_with_its_wait():
+    chain = fake_chain({"big": [(429, {"retry-after": "16"}, PER_MINUTE)]}, models=("big",))
+    with pytest.raises(LLMUnavailable) as raised:
+        collect(chain)
+    assert raised.value.reason == "busy" and 10 < raised.value.retry_after <= 16
+
+
+def test_quota_on_one_provider_and_a_short_limit_on_the_other_is_busy():
+    chain = fake_chain({"big": [(429, {"retry-after": "1554"}, PER_DAY)],
+                        "small": [(429, {"retry-after": "20"}, PER_MINUTE)]})  # fmt: skip
+    with pytest.raises(LLMUnavailable) as raised:
+        collect(chain)
+    assert raised.value.reason == "busy"
+
+
+def test_server_errors_are_an_outage_and_refused_output_is_bad_output():
+    chain = fake_chain({"big": [(500, {}, b'{"error": {"message": "boom"}}')],
+                        "small": [(503, {}, b'{"error": {"message": "down"}}')]})  # fmt: skip
+    with pytest.raises(LLMUnavailable) as raised:
+        collect(chain)
+    assert raised.value.reason == "outage"
+    chain = fake_chain({"big": [(200, {}, TOOL_USE_FAILED), (200, {}, TOOL_USE_FAILED)]},
+                       models=("big",))  # fmt: skip
+    with pytest.raises(LLMUnavailable) as raised:
+        collect(chain)
+    assert raised.value.reason == "bad_output"
+
+
+@pytest.mark.parametrize(
+    "reason, wait, code, words",
+    [("quota", 9000, "GENIE_QUOTA_EXHAUSTED", "today's AI quota"),
+     ("busy", 16, "GENIE_BUSY", "in 16 seconds"),
+     ("bad_output", None, "GENIE_UNAVAILABLE", "could not use"),
+     ("outage", None, "GENIE_UNAVAILABLE", "could not reach")],
+)  # fmt: skip
+def test_each_reason_has_its_own_error_event(reason, wait, code, words):
+    from app.genie.agent import llm_error
+
+    event = llm_error(LLMUnavailable(reason, "detail", retry_after=wait))
+    assert event["code"] == code and words in event["message"]
+    assert event["retry_after"] == (wait if reason in ("quota", "busy") else None)
+    if reason == "quota":
+        assert "about 2 h" in event["message"]

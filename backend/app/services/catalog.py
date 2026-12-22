@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, contains_eager
 
 from app.config import settings
-from app.core import clock
+from app.core import clock, ids
 from app.core.diet import VegType
 from app.core.errors import AppError, ErrorCode
 from app.core.eta import distance_km, travel_minutes
@@ -287,7 +287,7 @@ def get_menu(
     db: Session, user: User, restaurant_id: str, extra: Extra | None = None
 ) -> MenuResponse:
     """Every dish, including unsafe ones, so the agent can explain why one is not possible."""
-    restaurant = db.get(Restaurant, restaurant_id.strip().upper())
+    restaurant = db.get(Restaurant, ids.restaurant_id(restaurant_id))  # r49, R0049 -> R049
     if restaurant is None:
         raise AppError(
             ErrorCode.RESTAURANT_NOT_FOUND,

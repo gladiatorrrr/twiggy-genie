@@ -45,6 +45,7 @@ class ErrorCode(StrEnum):
     TURN_IN_PROGRESS = "TURN_IN_PROGRESS"
     GENIE_UNAVAILABLE = "GENIE_UNAVAILABLE"
     GENIE_BUSY = "GENIE_BUSY"
+    GENIE_QUOTA_EXHAUSTED = "GENIE_QUOTA_EXHAUSTED"
 
 
 # Every code that is not listed here breaks a business rule: 409 Conflict.
@@ -64,6 +65,7 @@ HTTP_STATUS = {
     ErrorCode.SERVICE_UNAVAILABLE: 503,
     ErrorCode.GENIE_UNAVAILABLE: 503,
     ErrorCode.GENIE_BUSY: 503,
+    ErrorCode.GENIE_QUOTA_EXHAUSTED: 503,
 }
 
 

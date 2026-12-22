@@ -99,11 +99,33 @@ class TextDelta:
 
 
 class LLMUnavailable(Exception):
-    """No provider could answer. busy: at least one said it was rate limited."""
+    """No provider could answer, and why, as the user should hear it:
+    quota: every provider has used its daily quota; try again in hours.
+    busy: a per-minute limit; try again in seconds.
+    bad_output: the provider refused the model's own reply (e.g. a malformed tool call).
+    outage: a provider could not be reached or failed (5xx, timeout, connection)."""
 
-    def __init__(self, busy: bool, detail: str) -> None:
+    REASONS = ("quota", "busy", "bad_output", "outage")
+
+    def __init__(self, busy: bool | str, detail: str, retry_after: float | None = None) -> None:
         super().__init__(detail)
-        self.busy = busy
+        # Older callers pass a bool: True was "rate limited", False "unavailable".
+        self.reason = busy if isinstance(busy, str) else ("busy" if busy else "outage")
+        self.retry_after = retry_after
+
+    @property
+    def busy(self) -> bool:
+        return self.reason in ("busy", "quota")
+
+
+DAILY_LIMIT = re.compile(r"per day|\((?:TPD|RPD)\)", re.IGNORECASE)
+DAILY_WAIT = 15 * 60  # a 429 with a longer wait than this is a daily quota, whatever it says
+
+
+def rate_limit_kind(error: openai.RateLimitError, wait: float) -> str:
+    """ "quota" for a daily limit, "busy" for a per-minute one. Groq says which in the message:
+    "Rate limit reached ... on tokens per day (TPD)" or "... per minute (TPM)"."""
+    return "quota" if DAILY_LIMIT.search(str(error)) or wait > DAILY_WAIT else "busy"
 
 
 class LLM(Protocol):
@@ -163,7 +185,8 @@ class ChainLLM:
     ) -> AsyncIterator[TextDelta | Completion]:
         """Try each provider not cooling down, in order. When all are, wait for the soonest if
         that is short and the turn has time; otherwise give up with LLMUnavailable."""
-        busy, failures, waited, bad_output = False, [], 0.0, 0
+        failures, waited, bad_output = [], 0.0, 0
+        reasons: dict[str, str] = {}  # each provider's last failure: quota, busy, outage
         for _ in range(len(self.providers) + 4):  # a few rounds at most
             for provider in self.providers:
                 if self.cooling[provider.label] > time.monotonic():
@@ -179,16 +202,21 @@ class ChainLLM:
                 except openai.RateLimitError as error:
                     if started:
                         raise LLMUnavailable(True, f"{provider.label} stopped mid-reply") from error
-                    busy = True
                     wait = retry_after(error) or 60
+                    kind = rate_limit_kind(error, wait)
+                    reasons[provider.label] = kind
                     self.cooling[provider.label] = time.monotonic() + wait
-                    logger.warning("LLM 429 provider=%s model=%s retry_after=%s",
-                                   provider.label, provider.model, wait)  # fmt: skip
-                    failures.append(f"{provider.label}: rate limited for {wait:.0f}s")
+                    # The provider's own words say which limit: per minute (TPM) or per day.
+                    logger.warning("LLM 429 provider=%s model=%s kind=%s retry_after=%s: %s",
+                                   provider.label, provider.model, kind, wait,
+                                   str(error)[:300])  # fmt: skip
+                    label = "daily quota used" if kind == "quota" else "rate limited"
+                    failures.append(f"{provider.label}: {label} for {wait:.0f}s")
                 except (openai.APIStatusError, openai.APIConnectionError) as error:
                     if started:
                         raise LLMUnavailable(False, f"{provider.label} failed mid-reply") from error
                     status = getattr(error, "status_code", None)
+                    reasons[provider.label] = "outage"
                     self.cooling[provider.label] = time.monotonic() + ERROR_COOLDOWN
                     logger.warning("LLM error provider=%s model=%s status=%s: %s",
                                    provider.label, provider.model, status,
@@ -204,7 +232,7 @@ class ChainLLM:
                                    provider.label, provider.model, str(error)[:300])  # fmt: skip
                     failures.append(f"{provider.label}: output refused")
                     if bad_output >= MAX_BAD_OUTPUT:
-                        raise LLMUnavailable(False, "; ".join(failures[-4:])) from error
+                        raise LLMUnavailable("bad_output", "; ".join(failures[-4:])) from error
             # Every provider is cooling down. Wait for the first one, if it is worth it.
             now = time.monotonic()
             pause = max(0.0, min(self.cooling.values()) - now)
@@ -212,7 +240,23 @@ class ChainLLM:
                 break
             await asyncio.sleep(pause)
             waited += pause
-        raise LLMUnavailable(busy, "; ".join(failures[-4:]) or "no provider configured")
+        raise LLMUnavailable(
+            self._why(reasons, bad_output),
+            "; ".join(failures[-4:]) or "no provider configured",
+            retry_after=max(0.0, min(self.cooling.values()) - time.monotonic()) or None,
+        )
+
+    def _why(self, reasons: dict[str, str], bad_output: int) -> str:
+        """One reason for the user. Daily quota only if every provider is out of it; otherwise a
+        per-minute limit (it clears soon) wins over an outage."""
+        kinds = set(reasons.values())
+        if kinds and kinds == {"quota"} and len(reasons) == len(self.providers):
+            return "quota"
+        if kinds & {"busy", "quota"}:
+            return "busy"
+        if bad_output and not kinds:
+            return "bad_output"
+        return "outage"
 
     async def _one(
         self, provider: Provider, messages: list[dict[str, Any]], tools: list[dict[str, Any]]

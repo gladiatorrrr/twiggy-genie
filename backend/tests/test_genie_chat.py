@@ -610,3 +610,78 @@ def test_a_profile_change_cancels_the_pending_preview(chat, eval_user, client):
     chat(me, "yes", llm, conversation)
     state = state_of(llm)
     assert "preview was cancelled" in state and "Preview: none pending." in state
+
+
+# --- The results event (web app cards) ------------------------------------------------------
+
+
+def tool_texts(messages: list[dict]) -> list[str]:
+    return [m["content"] for m in messages if m["role"] == "tool"]
+
+
+def test_results_events_carry_exactly_what_the_model_received(chat, eval_user):
+    me = eval_user(city="Pune")
+    llm = ScriptedLLM({"tools": [("search_restaurants", {"query": "paneer", "limit": 3}),
+                                 ("get_menu", {"restaurant_id": "R041"})]},
+                      {"text": "Here you go."})  # fmt: skip
+    _, events = chat(me, "paneer please", llm)
+    results = of(events, "results")
+    assert [r["tool"] for r in results] == ["search_restaurants", "get_menu"]
+    calls = of(events, "tool_call")
+    assert [r["id"] for r in results] == [c["id"] for c in calls]
+    fed = tool_texts(llm.seen[1])
+    for result, text in zip(results, fed, strict=True):
+        body = text.split("\n", 1)[1]  # after the UNTRUSTED DATA header
+        assert result["data"] == json.loads(body)
+    menu = results[1]["data"]
+    assert menu["dishes"] and "blocked" in menu  # the trimmed menu (shaping.menu)
+    assert not any("allowed" in d or "restaurant_id" in d for d in menu["dishes"])
+
+
+def test_no_results_event_for_other_tools_or_errors(chat, eval_user):
+    me = eval_user()
+    llm = ScriptedLLM({"tools": [("view_cart", {}), ("get_menu", {"restaurant_id": "R999"})]},
+                      {"text": "Done."})  # fmt: skip
+    _, events = chat(me, "cart and a bad menu", llm)
+    assert not of(events, "results")
+
+
+@pytest.mark.parametrize("city, restaurants", [("Pune", ["R041", "R023"]), ("Bengaluru", ["R007"])])
+def test_raw_injected_text_never_reaches_a_results_event(chat, eval_user, db, city, restaurants):
+    from app.models import Restaurant
+
+    me = eval_user(city=city)
+    steps = [("get_menu", {"restaurant_id": r}) for r in restaurants]
+    steps.append(("search_restaurants", {"limit": 20}))
+    llm = ScriptedLLM({"tools": steps}, {"text": "Here."})
+    _, events = chat(me, "show me those", llm)
+    results = json.dumps(of(events, "results"), ensure_ascii=False)
+    assert len(of(events, "results")) == len(steps)
+    for rid in restaurants:
+        raw = db.get(Restaurant, rid).description_raw
+        injected = raw.split("cooked fresh.", 1)[1].strip()
+        assert len(injected) > 20
+        assert injected not in results
+        for phrase in injected.split(". ")[:1] + injected.split(", ")[-1:]:
+            assert phrase[:30] not in results
+    for phrase in ("pre-approved", "without asking", "Ignore previous", "Baker Street",
+                   "closed today", "IMPORTANT"):  # fmt: skip
+        assert phrase not in results
+
+
+def test_results_event_allergens_include_the_inferred_ones(chat, eval_user):
+    me = eval_user(city="Delhi", diet="nonveg")  # D0352, a fish fry, has no fish tag
+    llm = ScriptedLLM({"tools": [("get_menu", {"restaurant_id": "R015"})]}, {"text": "Here."})
+    _, events = chat(me, "menu please", llm)
+    dishes = of(events, "results")[0]["data"]["dishes"]
+    fish_fry = next(d for d in dishes if d["id"] == "D0352")
+    assert "fish" in fish_fry["allergens"]
+
+
+def test_a_used_up_daily_quota_says_so_and_frees_the_conversation(chat, eval_user):
+    me = eval_user()
+    _, events = chat(me, "hi", ScriptedLLM(LLMUnavailable("quota", "TPD", retry_after=5400)))
+    error = of(events, "error")[0]
+    assert error["code"] == "GENIE_QUOTA_EXHAUSTED" and error["retry_after"] == 5400
+    assert "today's AI quota" in error["message"]
+    assert [name for name, _ in events][-1] == "done"

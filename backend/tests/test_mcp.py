@@ -411,3 +411,25 @@ def test_extra_diet_over_mcp_tightens_but_never_loosens(call, eval_user):
     veg = eval_user(diet="veg")
     assert call(veg, "add_to_cart", dish_id="D0002", extra_diet="nonveg")["code"] == "DIET_BLOCKED"
     assert call(veg, "add_to_cart", dish_id="D0001", extra_diet="keto")["is_error"]
+
+
+# --- Ids as people and models type them (C27) -----------------------------------------------
+
+
+@pytest.mark.parametrize("typed", ["R0049", "r49", "R49", " r049 "])
+def test_get_menu_accepts_loose_restaurant_ids(call, eval_user, typed):
+    menu = call(eval_user(city="Bengaluru"), "get_menu", restaurant_id=typed)
+    assert not menu["is_error"] and menu["restaurant"]["id"] == "R049"
+
+
+@pytest.mark.parametrize("typed", ["d1216", "D01216", "D1216", "d001216"])
+def test_add_to_cart_accepts_loose_dish_ids(call, eval_user, typed):
+    cart = call(eval_user(city="Bengaluru"), "add_to_cart", dish_id=typed)
+    assert not cart["is_error"], cart
+    assert [item["dish"]["id"] for item in cart["items"]] == ["D1216"]  # strict in the reply
+
+
+@pytest.mark.parametrize("typed", ["R1234", "D49", "49", "R4x9", "Dosa"])
+def test_ids_that_mean_nothing_are_still_not_found(call, eval_user, typed):
+    menu = call(eval_user(city="Bengaluru"), "get_menu", restaurant_id=typed)
+    assert menu["is_error"] and menu["code"] == "RESTAURANT_NOT_FOUND"

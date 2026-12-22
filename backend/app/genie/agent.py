@@ -45,10 +45,38 @@ STALE_PREVIEW = {
     "CONFIRMATION_USED",
     "CART_CHANGED",
 }
+# Their results are also sent to the web app as a "results" event, for the dish cards.
+RESULT_TOOLS = {"search_restaurants", "get_menu"}
 BUSY_MESSAGE = (
     "Genie is busy right now: the AI service has reached its limit. Please try again in a minute."
 )
+QUOTA_MESSAGE = (
+    "Genie has used up today's AI quota. Please try again later; your cart and orders are kept."
+)
+BAD_OUTPUT_MESSAGE = (
+    "Genie's AI sent a reply Twiggy could not use. Please try again, or say it another way."
+)
 UNAVAILABLE_MESSAGE = "Genie could not reach the AI service. Please try again shortly."
+
+
+def llm_error(error: LLMUnavailable) -> dict[str, Any]:
+    """The error event for a failed model call: daily quota, a short busy wait, a reply the
+    provider refused, or a real outage. retry_after is in seconds, when known."""
+    wait = round(error.retry_after) if error.retry_after else None
+    if error.reason == "quota":
+        hours = f" (in about {max(1, round(wait / 3600))} h)" if wait and wait >= 3600 else ""
+        message = QUOTA_MESSAGE.replace("try again later", f"try again later{hours}")
+        return {"code": "GENIE_QUOTA_EXHAUSTED", "message": message, "retry_after": wait}
+    if error.reason == "busy":
+        message = BUSY_MESSAGE
+        if wait and wait < 120:
+            message = message.replace("in a minute", f"in {max(wait, 1)} seconds")
+        return {"code": "GENIE_BUSY", "message": message, "retry_after": wait}
+    if error.reason == "bad_output":
+        return {"code": "GENIE_UNAVAILABLE", "message": BAD_OUTPUT_MESSAGE, "retry_after": None}
+    return {"code": "GENIE_UNAVAILABLE", "message": UNAVAILABLE_MESSAGE, "retry_after": None}
+
+
 TIMEOUT_MESSAGE = "That took too long. Please try again, perhaps with a shorter request."
 INTERNAL_MESSAGE = (
     "Something went wrong on our side. Check your cart and orders before trying again."
@@ -57,7 +85,8 @@ INTERNAL_MESSAGE = (
 
 @dataclass
 class Event:
-    type: str  # start, text, tool_call, tool_result, cart, preview, order_placed, error, done
+    # start, text, tool_call, tool_result, results, cart, preview, order_placed, error, done
+    type: str
     data: dict[str, Any]
 
 
@@ -207,10 +236,10 @@ class Genie:
                         yield Event("save_offer", {"allergens": new})
                         yield Event("text", {"delta": offer})
         except LLMUnavailable as error:
-            error_code = "GENIE_BUSY" if error.busy else "GENIE_UNAVAILABLE"
-            logger.warning("Genie unavailable: %s", error)
-            text = BUSY_MESSAGE if error.busy else UNAVAILABLE_MESSAGE
-            yield Event("error", {"code": error_code, "message": text})
+            event = llm_error(error)
+            error_code = event["code"]
+            logger.warning("Genie unavailable reason=%s: %s", error.reason, error)
+            yield Event("error", event)
         except TimeoutError:
             error_code = "GENIE_UNAVAILABLE"
             yield Event("error", {"code": error_code, "message": TIMEOUT_MESSAGE})
@@ -324,6 +353,10 @@ class Genie:
             "code": data.get("code") if is_error else None,
         })  # fmt: skip
         answer(shaping.for_model(call.name, data, is_error))
+        if not is_error and call.name in RESULT_TOOLS:
+            # For the web app's cards: exactly the cleaned data the model was given, nothing more.
+            yield Event("results", {"id": trace_id, "tool": call.name,
+                                    "data": shaping.for_tool(call.name, data)})  # fmt: skip
 
         if is_error:
             if data.get("code") in STALE_PREVIEW:
