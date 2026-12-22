@@ -8,6 +8,7 @@ dependencies = [
     "argon2-cffi==25.1.0",
     "fastapi==0.168.3",
     "mcp==2.4.0",
+    "openai==3.74.1",
     "psycopg[binary]==3.3.10",
     "pydantic-settings==2.16.4",
     "pydantic[email]==2.14.4",

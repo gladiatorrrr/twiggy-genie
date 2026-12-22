@@ -1,0 +1,259 @@
+"""The model behind Genie: any OpenAI-compatible API, as a chain of providers tried in order.
+
+A rate limit (429) is common on free tiers. If the provider says the limit frees up within a few
+seconds (Groq's 8,000 tokens a minute), we wait once and retry. Otherwise, or on a timeout or a
+server error, the next provider in the chain takes the call. When none can, LLMUnavailable tells
+the user to try again shortly. A provider only takes over before any text was streamed, so a reply
+never mixes two models.
+"""
+
+import asyncio
+import json
+import logging
+import re
+import time
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+import openai
+from openai import AsyncOpenAI
+
+from app.config import Settings
+
+logger = logging.getLogger("twiggy.genie")
+ERROR_COOLDOWN = 20  # seconds before retrying a provider that failed with a server error
+
+
+@dataclass(frozen=True)
+class Provider:
+    label: str  # main, fallback or fallback2
+    base_url: str
+    model: str
+    api_key: str = field(repr=False)
+    price_in_per_m: float
+    price_out_per_m: float
+
+    def cost(self, tokens_in: int, tokens_out: int) -> float:
+        return (tokens_in * self.price_in_per_m + tokens_out * self.price_out_per_m) / 1_000_000
+
+
+def providers_from_settings(settings: Settings) -> list[Provider]:
+    """main, then fallback, then fallback2, each only if configured."""
+    providers = []
+    main_key = settings.genie_llm_api_key
+    if main_key:
+        providers.append(
+            Provider("main", settings.genie_llm_base_url, settings.genie_llm_model,
+                     main_key.get_secret_value(), settings.genie_price_in_per_m,
+                     settings.genie_price_out_per_m)
+        )  # fmt: skip
+    if settings.genie_fallback_model:
+        base = settings.genie_fallback_base_url or settings.genie_llm_base_url
+        key = settings.genie_fallback_api_key
+        if key is None and base == settings.genie_llm_base_url:
+            key = main_key  # same provider: the same key works. Never send it anywhere else.
+        if key:
+            providers.append(
+                Provider("fallback", base, settings.genie_fallback_model, key.get_secret_value(),
+                         settings.genie_fallback_price_in_per_m,
+                         settings.genie_fallback_price_out_per_m)
+            )  # fmt: skip
+    if (
+        settings.genie_fallback2_model
+        and settings.genie_fallback2_base_url
+        and settings.genie_fallback2_api_key
+    ):
+        providers.append(
+            Provider("fallback2", settings.genie_fallback2_base_url, settings.genie_fallback2_model,
+                     settings.genie_fallback2_api_key.get_secret_value(),
+                     settings.genie_fallback2_price_in_per_m,
+                     settings.genie_fallback2_price_out_per_m)
+        )  # fmt: skip
+    return providers
+
+
+@dataclass
+class ToolCall:
+    id: str
+    name: str
+    arguments: str  # JSON text, as the model wrote it
+
+
+@dataclass
+class Completion:
+    text: str
+    tool_calls: list[ToolCall]
+    tokens_in: int
+    tokens_out: int
+    model: str
+    provider: str
+    cost_usd: float
+    waited_seconds: float = 0
+
+
+@dataclass
+class TextDelta:
+    text: str
+
+
+class LLMUnavailable(Exception):
+    """No provider could answer. busy: at least one said it was rate limited."""
+
+    def __init__(self, busy: bool, detail: str) -> None:
+        super().__init__(detail)
+        self.busy = busy
+
+
+class LLM(Protocol):
+    def stream(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], deadline: float
+    ) -> AsyncIterator[TextDelta | Completion]:
+        """Yields text as it arrives, then one Completion."""
+        ...
+
+
+def parse_duration(text: str | None) -> float | None:
+    """ "2.5", "2.512s", "14m24s" or "1h2m3s" in seconds."""
+    if not text:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        pass
+    parts = re.findall(r"(\d+(?:\.\d+)?)(ms|h|m|s)", text)
+    if not parts:
+        return None
+    scale = {"h": 3600, "m": 60, "s": 1, "ms": 0.001}
+    return sum(float(number) * scale[unit] for number, unit in parts)
+
+
+def retry_after(error: openai.RateLimitError) -> float | None:
+    """How long until the limit frees up, from the provider's headers."""
+    headers = error.response.headers
+    return parse_duration(headers.get("retry-after")) or parse_duration(
+        headers.get("x-ratelimit-reset-tokens")
+    )
+
+
+class ChainLLM:
+    def __init__(
+        self, providers: list[Provider], settings: Settings, http_client: Any = None
+    ) -> None:
+        """http_client: only for tests, to answer without the network."""
+        self.providers = providers
+        self.settings = settings
+        self.clients = {
+            p.label: AsyncOpenAI(
+                base_url=p.base_url,
+                api_key=p.api_key,
+                timeout=settings.genie_llm_timeout_seconds,
+                max_retries=0,  # retries are decided here, per provider
+                http_client=http_client,
+            )
+            for p in providers
+        }
+        # When each provider may be tried again (monotonic clock). Shared by every turn in this
+        # process, so a provider that just answered 429 is not asked again straight away.
+        self.cooling: dict[str, float] = {p.label: 0.0 for p in providers}
+
+    async def stream(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], deadline: float
+    ) -> AsyncIterator[TextDelta | Completion]:
+        """Try each provider not cooling down, in order. When all are, wait for the soonest if
+        that is short and the turn has time; otherwise give up with LLMUnavailable."""
+        busy, failures, waited = False, [], 0.0
+        for _ in range(len(self.providers) + 4):  # a few rounds at most
+            for provider in self.providers:
+                if self.cooling[provider.label] > time.monotonic():
+                    continue
+                started = False
+                try:
+                    async for event in self._one(provider, messages, tools):
+                        started = True
+                        if isinstance(event, Completion):
+                            event.waited_seconds = waited
+                        yield event
+                    return
+                except openai.RateLimitError as error:
+                    if started:
+                        raise LLMUnavailable(True, f"{provider.label} stopped mid-reply") from error
+                    busy = True
+                    wait = retry_after(error) or 60
+                    self.cooling[provider.label] = time.monotonic() + wait
+                    logger.warning("LLM 429 provider=%s model=%s retry_after=%s",
+                                   provider.label, provider.model, wait)  # fmt: skip
+                    failures.append(f"{provider.label}: rate limited for {wait:.0f}s")
+                except (openai.APIStatusError, openai.APIConnectionError) as error:
+                    if started:
+                        raise LLMUnavailable(False, f"{provider.label} failed mid-reply") from error
+                    status = getattr(error, "status_code", None)
+                    self.cooling[provider.label] = time.monotonic() + ERROR_COOLDOWN
+                    logger.warning("LLM error provider=%s model=%s status=%s: %s",
+                                   provider.label, provider.model, status,
+                                   type(error).__name__)  # fmt: skip
+                    failures.append(f"{provider.label}: {status or type(error).__name__}")
+            # Every provider is cooling down. Wait for the first one, if it is worth it.
+            now = time.monotonic()
+            pause = max(0.0, min(self.cooling.values()) - now)
+            if pause > self.settings.genie_max_wait_seconds or now + pause > deadline - 15:
+                break
+            await asyncio.sleep(pause)
+            waited += pause
+        raise LLMUnavailable(busy, "; ".join(failures[-4:]) or "no provider configured")
+
+    async def _one(
+        self, provider: Provider, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
+    ) -> AsyncIterator[TextDelta | Completion]:
+        extra = {}
+        if self.settings.genie_reasoning_effort:
+            extra["reasoning_effort"] = self.settings.genie_reasoning_effort
+        stream = await self.clients[provider.label].chat.completions.create(
+            model=provider.model,
+            messages=messages,
+            tools=tools,
+            tool_choice="auto",
+            temperature=self.settings.genie_temperature,
+            max_tokens=self.settings.genie_max_output_tokens,
+            stream=True,
+            stream_options={"include_usage": True},
+            **extra,
+        )
+        text, calls, usage, model = [], {}, None, provider.model
+        async for chunk in stream:
+            model = chunk.model or model
+            usage = chunk.usage or usage
+            for choice in chunk.choices:
+                delta = choice.delta
+                if delta.content:
+                    text.append(delta.content)
+                    yield TextDelta(delta.content)
+                for part in delta.tool_calls or []:
+                    call = calls.setdefault(part.index, {"id": "", "name": "", "arguments": ""})
+                    call["id"] = part.id or call["id"]
+                    if part.function:
+                        call["name"] += part.function.name or ""
+                        call["arguments"] += part.function.arguments or ""
+        tokens_in = usage.prompt_tokens if usage else 0
+        tokens_out = usage.completion_tokens if usage else 0
+        yield Completion(
+            text="".join(text),
+            tool_calls=[
+                ToolCall(c["id"] or f"call_{i}", c["name"], c["arguments"] or "{}")
+                for i, c in sorted(calls.items())
+            ],
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            model=model,
+            provider=provider.label,
+            cost_usd=provider.cost(tokens_in, tokens_out),
+        )
+
+
+def parse_arguments(text: str) -> dict[str, Any] | None:
+    """The model's tool arguments, or None if they are not a JSON object."""
+    try:
+        value = json.loads(text or "{}")
+    except json.JSONDecodeError:
+        return None
+    return value if isinstance(value, dict) else None

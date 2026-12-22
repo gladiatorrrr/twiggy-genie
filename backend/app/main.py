@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 from starlette.routing import Route
 
-from app.api import auth, cart, eval, health, me, orders, restaurants
+from app.api import auth, cart, eval, genie, health, me, orders, restaurants
 from app.config import settings
 from app.core.errors import AppError, ErrorBody, ErrorCode, validation_error
 from app.mcp import tools  # noqa: F401  (registers the MCP tools)
@@ -73,7 +73,7 @@ def unexpected_error(request: Request, _: Exception) -> JSONResponse:
     return app_error(request, AppError(ErrorCode.INTERNAL_ERROR, message))
 
 
-for module in (health, auth, me, eval, restaurants, cart, orders):
+for module in (health, auth, me, eval, restaurants, cart, orders, genie):
     app.include_router(module.router)
 
 app.router.routes.append(Route("/mcp", endpoint=mcp_app))
