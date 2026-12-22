@@ -207,3 +207,24 @@ Counts come from `backend/scripts/audit_data.py`. Full list: [DATA_QUALITY.md](D
 - **Found by:** reading Vercel's region docs while preparing the deploy.
 - **Fix:** `"regions": ["sin1"]` in `backend/vercel.json`. Hobby allows one region.
 - **Status:** Fixed. Check it under the deployment's Functions tab after the first deploy.
+
+### C16. Genie gave up on most turns at Groq's per-minute token limit
+- **Problem:** the first retry logic waited once and then failed. In the first live run, 4 of 5
+  sample intents ended with `GENIE_BUSY` instead of an answer.
+- **Cause:** every model call re-sends about 1,850 tokens, so a 4-call turn needs about 10,000
+  tokens within a minute, more than the 8,000 allowed. Groq's `retry-after` was 1 to 23 seconds.
+- **Found by:** the opt-in live tests, 2026-12-22. The scripted-model tests cannot see quotas.
+- **Fix:** each provider cools down for its `retry-after`, the next one takes the call, and when all
+  are cooling Genie waits up to 30 seconds. Tool schemas were also compacted (about 100 tokens).
+- **Test:** `test_a_429_falls_back_at_once_and_records_the_model`,
+  `test_with_nowhere_else_to_go_a_short_429_is_waited_out`,
+  `test_every_provider_limited_for_long_means_busy_not_a_crash`,
+  `test_no_waiting_past_the_end_of_the_turn`. Live: 5 of 5 intents answered, with up to 31 seconds
+  of waiting in one turn.
+- **Status:** Fixed. On the free tier a turn can still take 30 to 40 seconds; see DECISIONS.
+
+### C17. A live test missed a correct answer
+- **Problem:** intent #6 answered "there’s no “Spice House 7” in Bengaluru", which is right, but the
+  test only looked for phrases such as "could not find", and the reply used a curly apostrophe.
+- **Fix:** the test turns curly apostrophes into straight ones and accepts more ways to say it.
+- **Status:** Fixed. A test bug, not a Genie bug: live tests check behaviour, and wording varies.

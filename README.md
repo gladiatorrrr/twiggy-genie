@@ -2,7 +2,7 @@
 
 Food delivery in 6 Indian cities. Built in steps: a commerce API, an MCP server, and Genie, a
 chat agent that orders food. **Done so far:** data audit, database, seed, accounts, the eval
-token endpoint, the commerce API and the MCP server.
+token endpoint, the commerce API, the MCP server and Genie's backend.
 
 ## Run it locally
 
@@ -113,6 +113,59 @@ uv run python -m scripts.mcp_smoke http://localhost:8000
 
 `{"dish_id": "D0001", "quantity": 0, "mode": "set"}` removes a dish from the cart.
 
+## Talk to Genie
+
+Genie is Twiggy's chat agent. It orders through the same 8 MCP tools as any other client, with the
+user's own token, and never orders without an explicit yes to a preview it showed.
+
+```bash
+curl -N -X POST http://localhost:8000/api/genie/chat \
+  -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
+  -d '{"message": "spicy veg under 300 in 30 minutes"}'
+```
+
+The reply is a stream of server-sent events. Send the `conversation_id` from `start` with the next
+message to continue the conversation.
+
+| Event | Data |
+|---|---|
+| `start` | `conversation_id`, `turn` |
+| `text` | `delta`: the next piece of Genie's reply |
+| `tool_call` | `name`, `args` |
+| `tool_result` | `name`, `ok`, `summary`; `blocked: true` if the confirmation gate stopped it |
+| `cart` | the cart after a change |
+| `preview` | `confirmation_id`, `total`, `items`, `delivery_address`, `eta_minutes`, `required_acknowledgements`, `warnings` |
+| `order_placed` | `order_id`, `status`, `total`, `eta_minutes`, `restaurant_name` |
+| `error` | `code`, `message`. `GENIE_BUSY`: the AI service is at its limit, try again shortly |
+| `done` | `models` that answered, `tokens_in`, `tokens_out`, `cost_usd`, `llm_calls`, `tool_calls`, `waited_seconds`, `latency_ms` |
+
+**Set it up.** Genie needs an OpenAI-compatible LLM. The default is Groq with `openai/gpt-oss-120b`.
+Create a key at [console.groq.com](https://console.groq.com) under API Keys, and put it in `.env`
+(locally) and in Vercel's environment variables (deployed):
+
+```
+GENIE_LLM_API_KEY=gsk_...
+# Optional: tried in order when the one before is rate limited (429).
+GENIE_FALLBACK_MODEL=openai/gpt-oss-20b
+GENIE_FALLBACK_PRICE_IN_PER_M=0.17
+GENIE_FALLBACK_PRICE_OUT_PER_M=0.36
+GENIE_FALLBACK2_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
+GENIE_FALLBACK2_MODEL=<a Gemini Flash model id>
+GENIE_FALLBACK2_API_KEY=<a key from aistudio.google.com/apikey>
+```
+
+Without a key, `/api/genie/chat` answers 503 `GENIE_UNAVAILABLE`; everything else still works.
+`uv run python -m scripts.llm_probe` makes one real call and prints the provider's rate limits
+(`--fallback` for the fallback). Each user may send 6 messages a minute and 100 a day
+(`GENIE_TURNS_PER_MINUTE`, `GENIE_TURNS_PER_DAY`).
+
+**Tests.** The normal suite uses a scripted model and no quota. To try 5 sample intents with the
+real model:
+
+```bash
+cd backend && GENIE_LIVE_TESTS=1 uv run pytest tests/test_genie_live.py -v -s
+```
+
 ## Errors
 
 Every error has the same shape. `message` says what went wrong and what to do next.
@@ -150,6 +203,10 @@ Every error has the same shape. `message` says what went wrong and what to do ne
 | `OVER_BUDGET_ACK_REQUIRED` | 409 | Total above the user's budget. Same `details` |
 | `ORDER_NOT_FOUND` | 404 | No such order, or it belongs to another user |
 | `CANNOT_CANCEL` | 409 | Preparation has started, or the order is already cancelled |
+| `CONVERSATION_NOT_FOUND` | 404 | No such Genie conversation, or it belongs to another user |
+| `TURN_IN_PROGRESS` | 409 | Genie is still answering the last message in this conversation |
+| `GENIE_UNAVAILABLE` | 503 | Genie has no LLM configured, or the AI service could not be reached |
+| `GENIE_BUSY` | 503 | Every configured model is rate limited. Sent as an `error` event; try again shortly |
 
 ## Check it
 
@@ -196,6 +253,7 @@ from `.env`; the seed does not use them.
 | `DB_POOL_SIZE` | `2` |
 | `DB_MAX_OVERFLOW` | `3` |
 | `CORS_ORIGINS` | `http://localhost:3000,http://localhost:5173,http://localhost:6274`, plus the web app's address later |
+| `GENIE_LLM_API_KEY` | your Groq key. Add the `GENIE_FALLBACK*` lines from [Talk to Genie](#talk-to-genie) too |
 
 `DIRECT_DATABASE_URL` is not needed on Vercel. The other settings have defaults;
 [.env.example](.env.example) explains each one.
@@ -215,7 +273,7 @@ How it runs there:
   pooler, with prepared statements off. Set `DB_POOL_SIZE=0` to open one connection per request.
 - Rate limits count per client IP, which Vercel passes on in `X-Forwarded-For`. They are kept in each
   instance's memory, so they are approximate. See [DECISIONS.md](docs/DECISIONS.md).
-- Calls are limited to 60 seconds (`maxDuration` in `vercel.json`).
+- Calls are limited to 120 seconds (`maxDuration` in `vercel.json`), leaving room for a Genie turn.
 
 ### Fallback: Render, with Docker
 

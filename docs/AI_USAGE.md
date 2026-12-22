@@ -94,3 +94,49 @@ Tool: Claude Code (Claude Opus 5.5). The AI does not make commits; I review and 
 - **How it was checked:** tests through the official MCP client, the smoke script against the real
   container behind PgBouncer, MCP Inspector (command line and web page), and `mcp-remote`.
 - **I reviewed/changed:** _to be filled in by me after review_
+
+## 2026-12-22: Step 3 verification
+
+- **Asked:** run the tests and the smoke script, list MCP Inspector checks, add smoke checks (no
+  token, another user's order, raw injected text), and log failures.
+- **AI generated:** the two new smoke checks, the Inspector steps, and the fix for C12.
+- **AI mistakes caught:** none in code. The tests and smoke script had missed C12, because the
+  Python SDK does not check output schemas; I found it myself in MCP Inspector.
+- **How it was checked:** 16 of 16 smoke checks, the 6 Inspector checks by hand, and the C12 fix
+  confirmed by putting the bug back (15 tests fail).
+- **I reviewed/changed:** _to be filled in by me after review_
+
+## 2026-12-22: Vercel deployment
+
+- **Asked:** move the deploy to Vercel and Neon, check the current docs first, and prove that MCP
+  starts there.
+- **I decided:** Vercel Hobby with Neon, Render kept as the fallback, `maxDuration` 120 s.
+- **AI generated:** `backend/vercel.json`, the pool settings in `db.py` and `config.py`, README
+  deploy steps, and decision and bug entries C13 to C15.
+- **How it was checked:** Vercel's Python runtime (`vercel_runtime` 0.28.0) was downloaded and
+  read, and the app was served with its uvicorn settings: 16 of 16 smoke checks, `/mcp` failing
+  without the lifespan, and the rate limit keyed on `X-Forwarded-For`.
+- **I reviewed/changed:** _to be filled in by me after review_
+
+## 2026-12-22: Step 4 (Genie backend)
+
+- **Asked:** a chat agent on the same MCP tools: multi-turn edits, one clarifying question,
+  preview and wait for yes, guardrails in code, Postgres memory, SSE, tests with a fake model.
+- **I decided:**
+  - Groq `gpt-oss-120b`, falling back to `gpt-oss-20b` and then Gemini Flash on 429.
+  - Above ₹2,000 or the budget: a second, separate yes, enforced in the gate.
+  - Same-name dishes: pick the best allowed match and say which, instead of asking.
+  - Shortened tool results must keep every safety field; all results labelled untrusted.
+  - A state block (cart and preview) every turn; `maxDuration` 120 s; live tests opt-in.
+- **AI generated:** `app/genie/` (agent, gate, consent, llm, mcp_client, prompt, shaping, store),
+  `app/api/genie.py`, `app/models/genie.py`, migration 0003, `scripts/llm_probe.py`, and the tests
+  `test_genie_rules.py`, `test_genie_chat.py` and `test_genie_live.py`.
+- **Prompt work:** the system prompt was written for this task and checked on 5 live intents
+  (#1, #4, #6, #11, #12). The ask-or-act rules use short examples; duplicate dish names are
+  explicitly not a reason to ask.
+- **AI mistakes caught:** retry logic that gave up at the token limit (C16), and a live test that
+  missed a correct answer (C17).
+- **How it was checked:** 83 tests with a scripted model, through the real route, MCP, gate and
+  database. The gate tests were checked by breaking the gate 3 ways (15, 1 and 1 failures). Then the
+  5 intents with the real model.
+- **I reviewed/changed:** _to be filled in by me after review_
