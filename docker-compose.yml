@@ -1,0 +1,21 @@
+# Local development only. Production uses Neon.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: twiggy
+      POSTGRES_PASSWORD: twiggy
+      POSTGRES_DB: twiggy
+    ports:
+      # 5434 on the host, because 5432 and 5433 are often already taken.
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U twiggy -d twiggy"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  db_data:
