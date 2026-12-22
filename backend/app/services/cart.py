@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.core.errors import AppError, ErrorCode
+from app.core.guardrails import Extra
 from app.models import Cart, CartItem, Dish, User
 from app.schemas.cart import CartChange, CartLine, CartResponse
 from app.services.catalog import (
@@ -47,7 +48,7 @@ def is_over_budget(total: int, user: User) -> bool:
     return user.default_budget is not None and total > user.default_budget
 
 
-def cart_out(cart: Cart | None, user: User) -> CartResponse:
+def cart_out(cart: Cart | None, user: User, extra: Extra | None = None) -> CartResponse:
     if cart is None:
         return CartResponse(
             restaurant=None,
@@ -75,12 +76,12 @@ def cart_out(cart: Cart | None, user: User) -> CartResponse:
         default_budget=user.default_budget,
         over_budget=is_over_budget(total, user),
         high_value=is_high_value(total),
-        warnings=restaurant_warnings(cart.restaurant, user) + allergy_warnings(user),
+        warnings=restaurant_warnings(cart.restaurant, user) + allergy_warnings(user, extra),
     )
 
 
-def view_cart(db: Session, user: User) -> CartResponse:
-    return cart_out(db.get(Cart, user.id), user)
+def view_cart(db: Session, user: User, extra: Extra | None = None) -> CartResponse:
+    return cart_out(db.get(Cart, user.id), user, extra)
 
 
 def clear_cart(db: Session, user: User) -> CartResponse:
@@ -104,7 +105,8 @@ def change_cart(db: Session, user: User, change: CartChange) -> CartResponse:
     if change.quantity == 0:
         return remove_dish(db, user, cart, dish)
 
-    require_orderable(db, user, dish)
+    extra = change.extra()
+    require_orderable(db, user, dish, extra)
 
     if cart is not None and cart.restaurant_id != dish.restaurant_id:
         if not change.replace_cart:
@@ -134,7 +136,7 @@ def change_cart(db: Session, user: User, change: CartChange) -> CartResponse:
         )
     item.quantity = new_quantity
     db.commit()
-    return view_cart(db, user)
+    return view_cart(db, user, extra)
 
 
 def remove_dish(db: Session, user: User, cart: Cart | None, dish: Dish) -> CartResponse:

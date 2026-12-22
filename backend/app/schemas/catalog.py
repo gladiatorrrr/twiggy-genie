@@ -7,13 +7,13 @@ from pydantic import BaseModel, Field, model_validator
 from app.core.allergens import Allergen
 from app.core.diet import VegType
 from app.core.guardrails import ALLERGEN_NOTE
-from app.schemas.common import Notice, SafeText
+from app.schemas.common import Notice, SafeText, TightenOnly
 
 SearchText = Annotated[SafeText, Field(min_length=1, max_length=100)]
 Spice = Annotated[int, Field(ge=0, le=5, description="0 = not spicy, 5 = hottest")]
 
 
-class SearchFilters(BaseModel):
+class SearchFilters(TightenOnly):
     query: SearchText | None = Field(
         default=None, description="Words from a dish, cuisine or restaurant name"
     )
@@ -35,6 +35,10 @@ class SearchFilters(BaseModel):
             if self.min_spice > self.max_spice:
                 raise ValueError("min_spice cannot be more than max_spice")
         return self
+
+
+class MenuRequest(TightenOnly):
+    """get_menu's optional input."""
 
 
 class DishSummary(BaseModel):

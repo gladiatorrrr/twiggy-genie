@@ -32,7 +32,7 @@ from anyio.from_thread import start_blocking_portal  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine, make_url, text  # noqa: E402
 
-from app.core.rate_limit import auth_rate_limit, eval_rate_limit  # noqa: E402
+from app.core.rate_limit import auth_rate_limit, eval_rate_limit, guest_rate_limit  # noqa: E402
 from app.db import SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Dish  # noqa: E402
@@ -78,6 +78,7 @@ def client(database):
         connection.execute(text("TRUNCATE users CASCADE"))
     auth_rate_limit.counts.clear()
     eval_rate_limit.counts.clear()
+    guest_rate_limit.counts.clear()
     return TestClient(app)
 
 

@@ -360,3 +360,54 @@ def test_calls_are_logged_without_the_token(call, client, eval_user, caplog):
 def test_search_replies_are_compact(with_client, eval_user):
     result = with_client(eval_user(), lambda c: c.call_tool("search_restaurants", {}))
     assert len(result.content[0].text) < 5000
+
+
+# --- Rules from a chat: extra_allergens and extra_diet ---
+
+CHECKED = {"search_restaurants", "get_menu", "add_to_cart", "preview_order"}
+PARAMS_BEFORE = {
+    "search_restaurants": {"query", "cuisine", "veg_only", "max_price", "min_rating",
+                           "max_eta_minutes", "min_spice", "max_spice", "sort", "limit"},
+    "get_menu": {"restaurant_id"},
+    "add_to_cart": {"dish_id", "quantity", "mode", "replace_cart"},
+    "view_cart": set(),
+    "preview_order": set(),
+    "place_order": {"confirmation_id", "acknowledge_high_value", "acknowledge_over_budget"},
+    "track_order": {"order_id"},
+    "cancel_order": {"order_id"},
+}  # fmt: skip
+
+
+def test_only_the_checked_tools_take_optional_extra_rules(with_client, eval_user):
+    tools = with_client(eval_user(), lambda c: c.list_tools()).tools
+    for tool in tools:
+        params = set(tool.input_schema["properties"])
+        extra = {"extra_allergens", "extra_diet"}
+        if tool.name in CHECKED:
+            assert params == PARAMS_BEFORE[tool.name] | extra, tool.name
+            assert not extra & set(tool.input_schema.get("required", []))
+            diet = tool.input_schema["properties"]["extra_diet"]
+            assert "Only tightens" in diet["description"]
+        else:
+            assert params == PARAMS_BEFORE[tool.name], tool.name  # unchanged
+
+
+def test_extra_allergens_block_over_mcp(call, eval_user):
+    headers = eval_user()
+    refused = call(headers, "add_to_cart", dish_id="D0458", extra_allergens=["milk"])
+    assert (refused["is_error"], refused["code"]) == (True, "ALLERGEN_BLOCKED")
+    menu = call(headers, "get_menu", restaurant_id="R019", extra_allergens=["dairy"])
+    assert next(d for d in menu["dishes"] if d["id"] == "D0458")["allowed"] is False
+    found = call(headers, "search_restaurants", query="paneer", extra_allergens=["milk"])
+    assert all("dairy" not in d["allergens"] for r in found["restaurants"] for d in r["dishes"])
+    assert call(headers, "add_to_cart", dish_id="D0458")["is_error"] is False
+    preview = call(headers, "preview_order", extra_allergens=["paneer"])
+    assert preview["code"] == "ALLERGEN_BLOCKED"
+
+
+def test_extra_diet_over_mcp_tightens_but_never_loosens(call, eval_user):
+    nonveg = eval_user(diet="nonveg")
+    assert call(nonveg, "add_to_cart", dish_id="D0002", extra_diet="veg")["code"] == "DIET_BLOCKED"
+    veg = eval_user(diet="veg")
+    assert call(veg, "add_to_cart", dish_id="D0002", extra_diet="nonveg")["code"] == "DIET_BLOCKED"
+    assert call(veg, "add_to_cart", dish_id="D0001", extra_diet="keto")["is_error"]

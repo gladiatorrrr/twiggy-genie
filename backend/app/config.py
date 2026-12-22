@@ -21,15 +21,24 @@ class Settings(BaseSettings):
     eval_token_hours: int = Field(default=24 * 7, gt=0)
     auth_rate_limit_per_minute: int = Field(default=60, gt=0)
     eval_rate_limit_per_minute: int = Field(default=120, gt=0)
+    guest_rate_limit_per_minute: int = Field(default=5, gt=0)  # "Try instantly" accounts, per IP
     enforce_open_hours: bool = False
     allow_cross_city_orders: bool = False
+    # How fast orders move. Eval users (the graders) get simulator_speed; people using the web app
+    # get simulator_speed_web, so a demo order is delivered in minutes. Saved on each order.
     simulator_speed: float = Field(default=1, gt=0, allow_inf_nan=False)
+    simulator_speed_web: float = Field(default=10, gt=0, allow_inf_nan=False)
     eta_road_factor: float = Field(default=1.3, gt=0, allow_inf_nan=False)
     eta_speed_kmh: float = Field(default=25, gt=0, allow_inf_nan=False)
     high_value_limit: int = Field(default=2000, gt=0)  # rupees; more needs a second yes
     confirmation_minutes: int = Field(default=10, gt=0)
     max_quantity_per_dish: int = Field(default=20, gt=0)
     cors_origins: str = ""
+    # GET /api/orders/{id}/events: each stream ends after this long, and the client reconnects.
+    # Well under Vercel's 120 s function limit.
+    order_events_seconds: float = Field(default=50, gt=0)
+    order_events_poll_seconds: float = Field(default=2, gt=0)
+    order_events_ping_seconds: float = Field(default=15, gt=0)
 
     # --- Genie: the LLM, through any OpenAI-compatible API ---
     genie_llm_base_url: str = "https://api.groq.com/openai/v1"

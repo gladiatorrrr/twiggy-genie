@@ -18,8 +18,15 @@ from app.db import SessionLocal
 from app.mcp.server import mcp
 from app.models import User
 from app.schemas.cart import CartChange, CartResponse
-from app.schemas.catalog import MenuResponse, SearchFilters, SearchResponse
-from app.schemas.order import OrderResponse, PlaceOrder, PreviewResponse, TrackResponse
+from app.schemas.catalog import MenuRequest, MenuResponse, SearchFilters, SearchResponse
+from app.schemas.common import EXTRA_ALLERGENS_HELP, EXTRA_DIET_HELP
+from app.schemas.order import (
+    OrderResponse,
+    PlaceOrder,
+    PreviewRequest,
+    PreviewResponse,
+    TrackResponse,
+)
 from app.services import cart, catalog, orders
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
@@ -30,6 +37,16 @@ CHANGES_CART = ToolAnnotations(
 DESTRUCTIVE = ToolAnnotations(
     read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=False
 )
+
+
+# Optional on search_restaurants, get_menu, add_to_cart and preview_order. Tighten-only.
+ExtraAllergens = Annotated[
+    list[Annotated[str, Field(max_length=100)]] | None,
+    Field(max_length=50, description=EXTRA_ALLERGENS_HELP),
+]
+ExtraDiet = Annotated[
+    Literal["veg", "jain", "eggetarian", "nonveg"] | None, Field(description=EXTRA_DIET_HELP)
+]
 
 
 @contextmanager
@@ -62,12 +79,16 @@ def search_restaurants(
     max_spice: Annotated[int | None, Field(ge=0, le=5)] = None,
     sort: Literal["rating", "price", "eta"] = "rating",
     limit: Annotated[int, Field(ge=1, le=20, description="Restaurants to return")] = 5,
+    extra_allergens: ExtraAllergens = None,
+    extra_diet: ExtraDiet = None,
 ) -> SearchResponse:
     """Find dishes the user can order now, grouped by restaurant.
 
     Use this first for any food request. Turn what the user said into filters: "under 300" is
     max_price=300, "in 30 minutes" is max_eta_minutes=30. The user's city, diet and allergies are
-    applied automatically, so every result is safe for them. If nothing is found, follow
+    applied automatically, so every result is safe for them. If the user mentions an allergy or
+    diet in the conversation, pass it as extra_allergens or extra_diet here and on get_menu,
+    add_to_cart and preview_order: these only ever add checks. If nothing is found, follow
     no_results_reason. Show the user the dish name, restaurant, price and delivery time, and pass
     on any warnings.
     """
@@ -82,6 +103,8 @@ def search_restaurants(
         max_spice=max_spice,
         sort=sort,
         limit=limit,
+        extra_allergens=extra_allergens,
+        extra_diet=extra_diet,
     )
     with current_user(ctx) as (db, user):
         return catalog.search_restaurants(db, user, filters)
@@ -89,7 +112,10 @@ def search_restaurants(
 
 @mcp.tool(title="Get menu", annotations=READ_ONLY)
 def get_menu(
-    ctx: Context, restaurant_id: Annotated[str, Field(description="For example R001")]
+    ctx: Context,
+    restaurant_id: Annotated[str, Field(description="For example R001")],
+    extra_allergens: ExtraAllergens = None,
+    extra_diet: ExtraDiet = None,
 ) -> MenuResponse:
     """Get every dish of one restaurant.
 
@@ -97,8 +123,9 @@ def get_menu(
     allowed=false break the user's diet or allergies: never offer them, but use blocked_reasons to
     explain if the user asks for one.
     """
+    extra = MenuRequest(extra_allergens=extra_allergens, extra_diet=extra_diet).extra()
     with current_user(ctx) as (db, user):
-        return catalog.get_menu(db, user, restaurant_id)
+        return catalog.get_menu(db, user, restaurant_id, extra)
 
 
 @mcp.tool(title="Add to cart", annotations=CHANGES_CART)
@@ -114,6 +141,8 @@ def add_to_cart(
         bool,
         Field(description="Empties a cart from another restaurant. Only if the user agreed"),
     ] = False,
+    extra_allergens: ExtraAllergens = None,
+    extra_diet: ExtraDiet = None,
 ) -> CartResponse:
     """Add a dish to the cart, change how many, or remove it.
 
@@ -121,7 +150,10 @@ def add_to_cart(
     old one to 0. If the dish is refused for the user's diet or allergies, explain why and offer
     the alternatives in the error. Never look for a way around it. This does not order anything.
     """
-    change = CartChange(dish_id=dish_id, quantity=quantity, mode=mode, replace_cart=replace_cart)
+    change = CartChange(
+        dish_id=dish_id, quantity=quantity, mode=mode, replace_cart=replace_cart,
+        extra_allergens=extra_allergens, extra_diet=extra_diet,
+    )  # fmt: skip
     with current_user(ctx) as (db, user):
         return cart.change_cart(db, user, change)
 
@@ -137,7 +169,9 @@ def view_cart(ctx: Context) -> CartResponse:
 
 
 @mcp.tool(title="Preview order", annotations=CHANGES_CART)
-def preview_order(ctx: Context) -> PreviewResponse:
+def preview_order(
+    ctx: Context, extra_allergens: ExtraAllergens = None, extra_diet: ExtraDiet = None
+) -> PreviewResponse:
     """Check the cart and get the confirmation_id that place_order needs. Orders nothing.
 
     Show the user the dishes, quantities, total, delivery address, delivery time and all warnings.
@@ -145,8 +179,9 @@ def preview_order(ctx: Context) -> PreviewResponse:
     about each one, such as going over budget. The id lasts 10 minutes, and any change to the cart
     needs a new preview.
     """
+    extra = PreviewRequest(extra_allergens=extra_allergens, extra_diet=extra_diet).extra()
     with current_user(ctx) as (db, user):
-        return orders.preview_order(db, user)
+        return orders.preview_order(db, user, extra)
 
 
 @mcp.tool(title="Place order", annotations=DESTRUCTIVE)

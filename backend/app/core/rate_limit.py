@@ -43,6 +43,7 @@ class RateLimiter:
             )
 
 
-# Applied only to /api/auth/* and /api/eval/token.
+# Applied only to /api/auth/*, /api/auth/guest and /api/eval/token.
 auth_rate_limit = RateLimiter(settings.auth_rate_limit_per_minute)
 eval_rate_limit = RateLimiter(settings.eval_rate_limit_per_minute)
+guest_rate_limit = RateLimiter(settings.guest_rate_limit_per_minute)

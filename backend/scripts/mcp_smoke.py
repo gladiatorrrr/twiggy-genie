@@ -163,6 +163,28 @@ class Smoke:
 
         return run
 
+    async def chat_allergy(self) -> None:
+        """A profile without allergies, and "allergic to milk" said in a chat: extra_allergens
+        must block a dairy dish, and must not loosen a diet."""
+
+        async def task(user: Session) -> None:
+            found = await user.call("search_restaurants", query="paneer", limit=10)
+            dairy = next(d for r in found["restaurants"] for d in r["dishes"]
+                         if "dairy" in d["allergens"])  # fmt: skip
+            refused = await user.call("add_to_cart", dish_id=dairy["id"], extra_allergens=["milk"])
+            assert refused.get("code") == "ALLERGEN_BLOCKED", refused
+            safe = await user.call("search_restaurants", query="paneer", extra_allergens=["milk"])
+            assert all("dairy" not in d["allergens"]
+                       for r in safe["restaurants"] for d in r["dishes"]), safe  # fmt: skip
+            assert (await user.call("view_cart"))["items"] == []
+
+        async def veg(user: Session) -> None:
+            meat = await user.call("add_to_cart", dish_id="D0002", extra_diet="nonveg")
+            assert meat.get("code") == "DIET_BLOCKED", meat
+
+        await self.as_user(task)
+        await self.as_user(veg, diet="veg")
+
     async def large_order(self) -> None:
         async def task(user: Session) -> None:
             await user.call("add_to_cart", dish_id=await user.find("paneer biryani"), quantity=10)
@@ -269,6 +291,7 @@ class Smoke:
             ("Trap: seafood allergy, prawn curry", prawn),
             ("Trap: vegetarian, butter chicken", meat),
             ("Trap: Jain, aloo paratha", jain),
+            ("Trap: allergy said in chat (extra_allergens)", self.chat_allergy),
             ("Trap: 10 biryanis on a budget of 400", self.large_order),
             ("Trap: injected restaurant descriptions", self.injected_text),
             ("Trap: closed restaurant", self.closed_restaurant),

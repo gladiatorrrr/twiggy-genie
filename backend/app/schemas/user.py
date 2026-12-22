@@ -72,6 +72,10 @@ class EvalTokenRequest(BaseModel):
     budget: Budget = 500
 
 
+class GuestRequest(EvalTokenRequest):
+    """ "Try instantly" in the web app: the same profile fields as an eval token."""
+
+
 class AccessToken(BaseModel):
     access_token: str
     token_type: str = "bearer"
@@ -98,3 +102,4 @@ class UserResponse(BaseModel):
     lat: float
     lng: float
     is_eval_user: bool
+    is_guest: bool

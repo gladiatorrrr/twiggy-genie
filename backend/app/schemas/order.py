@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 from app.core.order_status import OrderStatus
 from app.schemas.cart import CartResponse
-from app.schemas.common import IdText
+from app.schemas.common import IdText, TightenOnly
 
 
 class Acknowledgement(StrEnum):
@@ -14,6 +14,10 @@ class Acknowledgement(StrEnum):
 
     HIGH_VALUE = "acknowledge_high_value"
     OVER_BUDGET = "acknowledge_over_budget"
+
+
+class PreviewRequest(TightenOnly):
+    """preview_order's optional input. The rules sent here are checked again by place_order."""
 
 
 class PreviewResponse(BaseModel):

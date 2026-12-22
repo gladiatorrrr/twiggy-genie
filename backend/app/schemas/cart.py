@@ -5,10 +5,10 @@ from pydantic import BaseModel, Field, model_validator
 from app.config import settings
 from app.core.guardrails import ALLERGEN_NOTE
 from app.schemas.catalog import DishOut, RestaurantOut
-from app.schemas.common import IdText, Notice
+from app.schemas.common import IdText, Notice, TightenOnly
 
 
-class CartChange(BaseModel):
+class CartChange(TightenOnly):
     dish_id: IdText
     quantity: int = Field(default=1, ge=0, le=settings.max_quantity_per_dish)
     mode: Literal["add", "set"] = Field(

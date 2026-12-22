@@ -1,11 +1,14 @@
 """Validated field types shared by several request schemas."""
 
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, Field
 
 from app.core.cities import normalise_city
 from app.core.diet import Diet
+
+if TYPE_CHECKING:
+    from app.core.guardrails import Extra
 
 
 def reject_unstorable_characters(value: str) -> str:
@@ -43,3 +46,25 @@ class Notice(BaseModel):
 
     code: str
     message: str
+
+
+EXTRA_ALLERGENS_HELP = (
+    "Allergies the user stated in this conversation that may not be in their profile, e.g. "
+    '["milk"]. Only adds checks: the profile\'s allergies always apply too.'
+)
+EXTRA_DIET_HELP = (
+    "A diet the user stated in this conversation. Only tightens: the stricter of this and the "
+    "profile's diet applies, so it can never allow more."
+)
+
+
+class TightenOnly(BaseModel):
+    """Optional rules from outside the profile (a chat). They can only make checks stricter."""
+
+    extra_allergens: AllergenList | None = Field(default=None, description=EXTRA_ALLERGENS_HELP)
+    extra_diet: DietField | None = Field(default=None, description=EXTRA_DIET_HELP)
+
+    def extra(self) -> "Extra | None":
+        from app.core.guardrails import Extra  # guardrails imports the models; keep this light
+
+        return Extra.parse(self.extra_allergens, self.extra_diet)

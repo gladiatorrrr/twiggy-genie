@@ -11,7 +11,7 @@ from app.core.cities import CITY_CENTRES, default_address
 from app.core.errors import AppError, ErrorCode
 from app.core.security import hash_password, read_token, verify_password
 from app.models import User
-from app.schemas.user import EvalTokenRequest, ProfileUpdate, SignupRequest
+from app.schemas.user import EvalTokenRequest, GuestRequest, ProfileUpdate, SignupRequest
 
 
 def create_user(db: Session, data: SignupRequest) -> User:
@@ -59,6 +59,29 @@ def create_eval_user(db: Session, data: EvalTokenRequest) -> User:
         lat=lat,
         lng=lng,
         is_eval_user=True,
+    )
+    db.add(user)
+    db.commit()
+    return user
+
+
+def create_guest_user(db: Session, data: GuestRequest) -> User:
+    """A fresh account per visitor, so people trying the web app never share a cart."""
+    known, other = parse_allergens(data.allergens)
+    lat, lng = CITY_CENTRES[data.city]
+    user = User(
+        email=f"guest-{uuid.uuid4().hex}@example.com",
+        password_hash=None,
+        name="Guest",
+        diet=data.diet,
+        allergens=known,
+        other_allergens=other,
+        default_budget=data.budget,
+        city=data.city,
+        address_line=default_address(data.city),
+        lat=lat,
+        lng=lng,
+        is_guest=True,
     )
     db.add(user)
     db.commit()

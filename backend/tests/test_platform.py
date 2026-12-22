@@ -90,7 +90,12 @@ def test_no_commerce_route_is_rate_limited(client, eval_user, monkeypatch, froze
         for method in methods:
             if client.request(method, url, headers=headers).status_code == 429:
                 limited.append(path)
-    assert sorted(limited) == ["/api/auth/login", "/api/auth/signup", "/api/eval/token"]
+    assert sorted(limited) == [
+        "/api/auth/guest",
+        "/api/auth/login",
+        "/api/auth/signup",
+        "/api/eval/token",
+    ]
 
 
 def test_eval_token_allows_120_per_minute(client, frozen_clock):

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.config import settings
 from app.core import clock
 from app.core.errors import AppError, ErrorCode
+from app.core.guardrails import Extra
 from app.core.order_status import CANCELLABLE, Step, status_at, timeline
 from app.models import Cart, Order, OrderConfirmation, OrderItem, User
 from app.schemas.order import (
@@ -45,20 +46,34 @@ def cart_hash(cart: Cart, user: User) -> str:
     return hashlib.sha256(json.dumps(agreed).encode()).hexdigest()
 
 
-def require_valid_cart(db: Session, user: User) -> Cart:
+def require_valid_cart(db: Session, user: User, extra: Extra | None = None) -> Cart:
     """Run every check again: the profile or restaurant may have changed since the add."""
     cart = db.get(Cart, user.id)
     if cart is None:
         raise AppError(ErrorCode.CART_EMPTY, "The cart is empty. Add a dish with add_to_cart.")
     require_same_city(user, cart.restaurant)
     for item in cart.items:
-        require_orderable(db, user, item.dish)
+        require_orderable(db, user, item.dish, extra)
     return cart
 
 
-def preview_order(db: Session, user: User) -> PreviewResponse:
+def extra_to_json(extra: Extra | None) -> dict | None:
+    if extra is None:
+        return None
+    return {"allergens": sorted(extra.allergens), "other_allergens": list(extra.other_allergens),
+            "diet": extra.diet}  # fmt: skip
+
+
+def extra_from_json(data: dict | None) -> Extra | None:
+    if not data:
+        return None
+    return Extra.parse([*data.get("allergens", []), *data.get("other_allergens", [])],
+                       data.get("diet"))  # fmt: skip
+
+
+def preview_order(db: Session, user: User, extra: Extra | None = None) -> PreviewResponse:
     lock_user(db, user)
-    cart = require_valid_cart(db, user)
+    cart = require_valid_cart(db, user, extra)
     total = cart_total(cart)
     # Only the latest preview counts. Otherwise an old id could order the same food again.
     db.execute(
@@ -69,6 +84,7 @@ def preview_order(db: Session, user: User) -> PreviewResponse:
     confirmation = OrderConfirmation(
         user_id=user.id,
         cart_hash=cart_hash(cart, user),
+        extra_rules=extra_to_json(extra),
         total=total,
         expires_at=clock.now() + timedelta(minutes=settings.confirmation_minutes),
         requires_high_value_ack=is_high_value(total),
@@ -84,7 +100,7 @@ def preview_order(db: Session, user: User) -> PreviewResponse:
     return PreviewResponse(
         confirmation_id=confirmation.id,
         expires_at=confirmation.expires_at,
-        cart=cart_out(cart, user),
+        cart=cart_out(cart, user, extra),
         delivery_address=user.address_line,
         required_acknowledgements=required,
         next_step=next_step,
@@ -140,7 +156,8 @@ def place_order(db: Session, user: User, data: PlaceOrder) -> OrderResponse:
             ErrorCode.CONFIRMATION_EXPIRED,
             "This confirmation has expired. Call preview_order and ask the user again.",
         )
-    cart = require_valid_cart(db, user)
+    # The rules sent with the preview apply again: they may be stricter than the profile.
+    cart = require_valid_cart(db, user, extra_from_json(confirmation.extra_rules))
     if cart_hash(cart, user) != confirmation.cart_hash:
         raise AppError(
             ErrorCode.CART_CHANGED,
@@ -172,6 +189,7 @@ def place_order(db: Session, user: User, data: PlaceOrder) -> OrderResponse:
         prep_minutes=prep_minutes(cart),
         eta_minutes=cart_eta(cart, user),
         placed_at=now,
+        simulator_speed=simulator_speed_for(user),
         items=[
             OrderItem(
                 user_id=user.id, dish=item.dish, quantity=item.quantity, unit_price=item.dish.price
@@ -219,8 +237,13 @@ def order_steps(order: Order) -> list[Step]:
         order.cancelled_at,
         order.prep_minutes,
         order.eta_minutes,
-        settings.simulator_speed,
+        order.simulator_speed,
     )
+
+
+def simulator_speed_for(user: User) -> float:
+    """The graders' eval users keep real time; web users see an order delivered in minutes."""
+    return settings.simulator_speed if user.is_eval_user else settings.simulator_speed_web
 
 
 def find_order(db: Session, user: User, order_id: uuid.UUID) -> Order:
