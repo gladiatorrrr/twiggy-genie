@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { Link } from "react-router";
+import { History, Sparkles } from "lucide-react";
 
 import { CartPanel } from "../components/CartPanel";
 import { ConfirmCard, ErrorNote, OrderCard, PreviewCard } from "../components/Cards";
 import { Composer } from "../components/Composer";
-import { Logo } from "../components/Logo";
 import { RichText } from "../components/RichText";
+import { ResultsBlock } from "../components/Results";
 import { ToolTrace } from "../components/ToolTrace";
-import { api, DIET_LABELS, type Order } from "../lib/api";
+import { TopBar } from "../components/TopBar";
+import { api, type Order } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import {
   cartCount,
@@ -19,14 +20,13 @@ import {
   type Turn,
   profileDiffers,
 } from "../lib/chat";
-import { rupees } from "../lib/format";
 import { sendToGenie } from "../lib/genie";
 
 const EXAMPLES = [
-  "Something spicy under ₹300",
-  "A dosa that arrives in 30 minutes",
-  "Biryani for two under ₹700",
-  "Something light and not fried for dinner",
+  { emoji: "🌶️", text: "Something spicy under ₹300" },
+  { emoji: "🥞", text: "A dosa that arrives in 30 minutes" },
+  { emoji: "🍛", text: "Biryani for two under ₹700" },
+  { emoji: "🥗", text: "Something light and not fried for dinner" },
 ];
 
 const saved = (userId: string) => `twiggy-genie-chat:${userId}`;
@@ -50,7 +50,7 @@ function usualFrom(orders: Order[]): string[] {
 }
 
 export function Chat() {
-  const { user, signOut, setUser } = useAuth();
+  const { user, setUser } = useAuth();
   const [state, dispatch] = useReducer(chatReducer, user!.id, restore);
   const [usual, setUsual] = useState<string[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
@@ -143,6 +143,8 @@ export function Chat() {
         );
       case "tools":
         return <ToolTrace key={index} tools={block.tools} running={!turn.done} />;
+      case "results":
+        return <ResultsBlock key={index} results={block.results} busy={state.busy} onSend={send} />;
       case "preview":
         return (
           <PreviewCard
@@ -198,53 +200,33 @@ export function Chat() {
     }
   };
 
+  const rules = describeRules(state.chatRules);
   return (
     <div className="app">
-      <header className="topbar">
-        <Logo />
-        <nav className="topbar-actions">
-          <button type="button" className="button ghost small" onClick={newChat} disabled={state.turns.length === 0}>
-            New chat
-          </button>
-          <button
-            type="button"
-            className="button ghost small cart-toggle"
-            aria-label={`Cart, ${count} items`}
-            onClick={() => setCartOpen(true)}
-          >
-            Cart{count > 0 && <span className="count">{count}</span>}
-          </button>
-          <Link to="/profile" className="profile-link" title="Your profile">
-            <span className="avatar" aria-hidden="true">
-              {user!.name.slice(0, 1).toUpperCase()}
-            </span>
-            <span className="profile-text">
-              {user!.is_guest ? "Guest" : user!.name}
-              <small>
-                {DIET_LABELS[user!.diet]} · {user!.city}
-                {user!.default_budget ? ` · ${rupees(user!.default_budget)}` : ""}
-              </small>
-            </span>
-          </Link>
-          <button type="button" className="button ghost small" onClick={signOut}>
-            Sign out
-          </button>
-        </nav>
-      </header>
+      <TopBar
+        cartCount={count}
+        onCart={() => setCartOpen(true)}
+        onNewChat={state.turns.length > 0 ? newChat : undefined}
+        chatRules={rules || undefined}
+      />
 
       <div className="workspace">
-        <main className="chat" aria-live="polite">
-          <div className="messages" ref={messagesRef}>
+        <main className="chat" aria-label="Chat with Genie">
+          <div className="messages" ref={messagesRef} aria-live="polite">
             {state.turns.length === 0 ? (
               <section className="empty">
-                <Logo compact />
+                <span className="empty-mark" aria-hidden="true">
+                  <Sparkles size={28} />
+                </span>
                 <h1>What are you hungry for{user!.is_guest ? "" : `, ${user!.name.split(" ")[0]}`}?</h1>
                 <p className="muted">
                   Genie searches Twiggy for you, keeps to your diet and allergies, and only orders when you say yes.
                 </p>
                 {usual.length > 0 && (
                   <div className="suggestions">
-                    <span className="label">Your usual</span>
+                    <span className="label">
+                      <History size={14} aria-hidden="true" /> Your usual
+                    </span>
                     <div className="chips">
                       {usual.map((name) => (
                         <button
@@ -261,10 +243,11 @@ export function Chat() {
                 )}
                 <div className="suggestions">
                   <span className="label">Try asking</span>
-                  <div className="chips">
+                  <div className="prompt-grid">
                     {EXAMPLES.map((example) => (
-                      <button key={example} type="button" className="chip" onClick={() => send(example)}>
-                        {example}
+                      <button key={example.text} type="button" className="prompt-card" onClick={() => send(example.text)}>
+                        <span aria-hidden="true">{example.emoji}</span>
+                        {example.text}
                       </button>
                     ))}
                   </div>
@@ -275,39 +258,55 @@ export function Chat() {
                 <div key={turn.id} className="turn">
                   <div className="bubble user-bubble">{turn.user}</div>
                   <div className="genie">
-                    {turn.blocks.map((block, index) => renderBlock(block, index, turn))}
-                    {!turn.done && (
-                      <div className="typing" aria-label="Genie is thinking">
-                        <i />
-                        <i />
-                        <i />
-                      </div>
-                    )}
-                    {turn.done && turn.meta && turn.meta.models.length > 0 && (
-                      <p className="meta">
-                        {turn.meta.models.map((m) => m.split(":").pop()).join(", ")} ·{" "}
-                        {(turn.meta.latency_ms / 1000).toFixed(1)}s · {turn.meta.tokens_in + turn.meta.tokens_out}{" "}
-                        tokens
-                        {turn.meta.waited_seconds > 0 ? ` · waited ${turn.meta.waited_seconds}s for the AI service` : ""}
-                      </p>
-                    )}
+                    <span className="genie-avatar" aria-hidden="true">
+                      <Sparkles size={14} />
+                    </span>
+                    <div className="genie-blocks">
+                      {turn.blocks.map((block, index) => renderBlock(block, index, turn))}
+                      {!turn.done && (
+                        <div className="thinking">
+                          <div className="typing" aria-label="Genie is thinking">
+                            <i />
+                            <i />
+                            <i />
+                          </div>
+                          {!turn.blocks.some((b) => b.kind === "text") && (
+                            <div className="skeleton-stack" aria-hidden="true">
+                              <span className="skeleton" />
+                              <span className="skeleton short" />
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      {turn.done && turn.meta && turn.meta.models.length > 0 && (
+                        <p className="meta">
+                          {turn.meta.models.map((m) => m.split(":").pop()).join(", ")} ·{" "}
+                          {(turn.meta.latency_ms / 1000).toFixed(1)}s · {turn.meta.tokens_in + turn.meta.tokens_out}{" "}
+                          tokens
+                          {turn.meta.waited_seconds > 0 ? ` · waited ${turn.meta.waited_seconds}s for the AI service` : ""}
+                        </p>
+                      )}
+                    </div>
                   </div>
                 </div>
               ))
             )}
             <div ref={endRef} />
           </div>
-          {describeRules(state.chatRules) && (
-            <p className="rules-badge" title="You said this in the chat. Twiggy's code checks it on every search, cart and order.">
-              <span aria-hidden="true">🛡</span> This chat: {describeRules(state.chatRules)}
-            </p>
-          )}
           <Composer ref={inputRef} busy={state.busy} onSend={send} />
         </main>
 
         <div className={`cart-wrap ${cartOpen ? "open" : ""}`} onClick={() => setCartOpen(false)}>
-          <div onClick={(event) => event.stopPropagation()}>
-            <CartPanel cart={state.cart} onClose={() => setCartOpen(false)} />
+          <div className="cart-sheet" onClick={(event) => event.stopPropagation()}>
+            <CartPanel
+              cart={state.cart}
+              busy={state.busy}
+              onClose={() => setCartOpen(false)}
+              onSend={(text) => {
+                setCartOpen(false);
+                send(text);
+              }}
+            />
           </div>
         </div>
       </div>

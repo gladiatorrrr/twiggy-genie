@@ -128,10 +128,17 @@ export function getToken(): string | null {
   }
 }
 
-export function setToken(token: string | null): void {
-  if (token) localStorage.setItem(TOKEN_KEY, token);
-  else localStorage.removeItem(TOKEN_KEY);
-  window.dispatchEvent(new Event("twiggy-auth"));
+/** "expired": a 401 cleared it, so the user is told to sign in again. */
+export type TokenChange = "signin" | "signout" | "expired";
+
+export function setToken(token: string | null, reason: TokenChange = token ? "signin" : "signout"): void {
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // storage blocked: nothing was saved
+  }
+  window.dispatchEvent(new CustomEvent("twiggy-auth", { detail: reason }));
 }
 
 async function toApiError(response: Response): Promise<ApiError> {
@@ -155,7 +162,7 @@ async function send(path: string, init: RequestInit = {}): Promise<Response> {
     if ((error as Error).name === "AbortError") throw error;
     throw new ApiError(0, NETWORK_ERROR, "Could not reach Twiggy. Check your connection and try again.");
   }
-  if (response.status === 401 && token) setToken(null); // expired or revoked: sign out
+  if (response.status === 401 && token) setToken(null, "expired"); // expired or revoked: sign out
   if (!response.ok) throw await toApiError(response);
   return response;
 }

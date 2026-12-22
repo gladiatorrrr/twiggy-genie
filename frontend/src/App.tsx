@@ -1,16 +1,21 @@
 import type { ReactNode } from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router";
 
-import { AuthProvider, useAuth } from "./lib/auth";
+import { Logo } from "./components/Logo";
+import { AuthProvider, nextPath, useAuth } from "./lib/auth";
+import { ToastProvider } from "./lib/toast";
 import { Chat } from "./pages/Chat";
 import { Login } from "./pages/Login";
+import { OrderPage } from "./pages/OrderPage";
 import { Profile } from "./pages/Profile";
 import { Signup } from "./pages/Signup";
 
-function Loading() {
+/** Shown while a saved token is checked, so a protected page never flashes. */
+export function Splash() {
   return (
-    <div className="center-screen" aria-busy="true">
-      <div className="typing">
+    <div className="splash" aria-busy="true" aria-label="Checking your sign-in">
+      <Logo />
+      <div className="typing" aria-hidden="true">
         <i />
         <i />
         <i />
@@ -19,30 +24,52 @@ function Loading() {
   );
 }
 
-function SignedIn({ children }: { children: ReactNode }) {
+/** Signed-in pages. Without a valid token: to /login, remembering where the user was going. */
+export function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
-  if (loading) return <Loading />;
-  return user ? children : <Navigate to="/login" replace />;
+  const location = useLocation();
+  if (loading) return <Splash />;
+  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  return children;
 }
 
-function SignedOut({ children }: { children: ReactNode }) {
+/** Login and signup: a signed-in user goes to the chat (or the profile, if it lacks the basics). */
+export function SignedOut({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
-  if (loading) return <Loading />;
-  return user ? <Navigate to="/" replace /> : children;
+  const location = useLocation();
+  if (loading) return <Splash />;
+  const from = (location.state as { from?: string } | null)?.from;
+  return user ? <Navigate to={nextPath(user, from)} replace /> : children;
+}
+
+function Home() {
+  const { user, loading } = useAuth();
+  if (loading) return <Splash />;
+  return <Navigate to={user ? nextPath(user) : "/login"} replace />;
+}
+
+export function AppRoutes() {
+  return (
+    <Routes>
+      <Route path="/" element={<Home />} />
+      <Route path="/login" element={<SignedOut><Login /></SignedOut>} />
+      <Route path="/signup" element={<SignedOut><Signup /></SignedOut>} />
+      <Route path="/chat" element={<RequireAuth><Chat /></RequireAuth>} />
+      <Route path="/profile" element={<RequireAuth><Profile /></RequireAuth>} />
+      <Route path="/orders/:orderId" element={<RequireAuth><OrderPage /></RequireAuth>} />
+      <Route path="*" element={<Home />} />
+    </Routes>
+  );
 }
 
 export function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
-        <Routes>
-          <Route path="/login" element={<SignedOut><Login /></SignedOut>} />
-          <Route path="/signup" element={<SignedOut><Signup /></SignedOut>} />
-          <Route path="/profile" element={<SignedIn><Profile /></SignedIn>} />
-          <Route path="/" element={<SignedIn><Chat /></SignedIn>} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </BrowserRouter>
-    </AuthProvider>
+    <ToastProvider>
+      <AuthProvider>
+        <BrowserRouter>
+          <AppRoutes />
+        </BrowserRouter>
+      </AuthProvider>
+    </ToastProvider>
   );
 }

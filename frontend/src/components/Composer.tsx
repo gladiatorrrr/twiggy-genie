@@ -1,4 +1,5 @@
 import { forwardRef, useState, type KeyboardEvent } from "react";
+import { SendHorizontal, Sparkles } from "lucide-react";
 
 export const Composer = forwardRef<HTMLTextAreaElement, { busy: boolean; onSend: (text: string) => void }>(
   function Composer({ busy, onSend }, ref) {
@@ -23,6 +24,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, { busy: boolean; onSend:
           send();
         }}
       >
+        <Sparkles className="composer-icon" size={18} aria-hidden="true" />
         <textarea
           ref={ref}
           rows={1}
@@ -34,9 +36,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, { busy: boolean; onSend:
           onKeyDown={onKey}
         />
         <button type="submit" className="button primary send" disabled={busy || !text.trim()} aria-label="Send">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M4 12l16-8-6 16-2.5-6.5z" fill="currentColor" />
-          </svg>
+          <SendHorizontal size={18} aria-hidden="true" />
         </button>
       </form>
     );

@@ -1,0 +1,469 @@
+{
+  "me": {
+    "diet": "nonveg",
+    "allergens": [
+      "dairy"
+    ],
+    "other_allergens": [],
+    "city": "Bengaluru",
+    "address_line": "City centre, Bengaluru",
+    "default_budget": 600
+  },
+  "search": {
+    "total_restaurants": 3,
+    "restaurants": [
+      {
+        "id": "R019",
+        "name": "Royal Co 19",
+        "cuisine": "Chinese",
+        "rating": 4.4,
+        "open_now": true,
+        "dishes": [
+          {
+            "id": "D0464",
+            "name": "Egg Fried Rice (Large)",
+            "veg_type": "egg",
+            "spice_level": 2,
+            "allergens": [
+              "egg",
+              "soy"
+            ],
+            "price": 286,
+            "rating": 4.8,
+            "eta_minutes": 42
+          },
+          {
+            "id": "D0455",
+            "name": "Schezwan Fried Rice",
+            "veg_type": "veg",
+            "spice_level": 5,
+            "allergens": [
+              "soy"
+            ],
+            "price": 286,
+            "rating": 4.5,
+            "eta_minutes": 47
+          },
+          {
+            "id": "D0452",
+            "name": "Schezwan Fried Rice",
+            "veg_type": "veg",
+            "spice_level": 4,
+            "allergens": [
+              "soy"
+            ],
+            "price": 286,
+            "rating": 4.4,
+            "eta_minutes": 42
+          }
+        ]
+      },
+      {
+        "id": "R115",
+        "name": "Urban Point 115",
+        "cuisine": "Chinese",
+        "rating": 3.9,
+        "open_now": true,
+        "dishes": [
+          {
+            "id": "D2854",
+            "name": "Egg Fried Rice",
+            "veg_type": "egg",
+            "spice_level": 1,
+            "allergens": [
+              "egg",
+              "soy"
+            ],
+            "price": 272,
+            "rating": 4.5,
+            "eta_minutes": 53
+          },
+          {
+            "id": "D2858",
+            "name": "Schezwan Fried Rice (Regular)",
+            "veg_type": "veg",
+            "spice_level": 5,
+            "allergens": [
+              "soy"
+            ],
+            "price": 409,
+            "rating": 4.5,
+            "eta_minutes": 48
+          },
+          {
+            "id": "D2864",
+            "name": "Egg Fried Rice (Special)",
+            "veg_type": "egg",
+            "spice_level": 1,
+            "allergens": [
+              "egg",
+              "soy"
+            ],
+            "price": 272,
+            "rating": 4.4,
+            "eta_minutes": 63
+          }
+        ]
+      },
+      {
+        "id": "R067",
+        "name": "Dragon Hub 67",
+        "cuisine": "Chinese",
+        "rating": 3.6,
+        "open_now": true,
+        "dishes": [
+          {
+            "id": "D1653",
+            "name": "Egg Fried Rice",
+            "veg_type": "egg",
+            "spice_level": 1,
+            "allergens": [
+              "egg",
+              "soy"
+            ],
+            "price": 409,
+            "rating": 4.9,
+            "eta_minutes": 50
+          },
+          {
+            "id": "D1669",
+            "name": "Schezwan Fried Rice (Regular)",
+            "veg_type": "veg",
+            "spice_level": 5,
+            "allergens": [
+              "soy"
+            ],
+            "price": 272,
+            "rating": 4.5,
+            "eta_minutes": 45
+          },
+          {
+            "id": "D1664",
+            "name": "Egg Fried Rice (Special)",
+            "veg_type": "egg",
+            "spice_level": 2,
+            "allergens": [
+              "egg",
+              "soy"
+            ],
+            "price": 272,
+            "rating": 4.4,
+            "eta_minutes": 50
+          }
+        ]
+      }
+    ],
+    "hidden_unsafe_dishes": 0,
+    "no_results_reason": null,
+    "warnings": []
+  },
+  "menu": {
+    "restaurant": {
+      "id": "R019",
+      "name": "Royal Co 19",
+      "cuisine": "Chinese",
+      "rating": 4.4,
+      "open_now": true,
+      "is_open": true,
+      "accepting_orders": true
+    },
+    "warnings": [],
+    "dishes": [
+      {
+        "id": "D0451",
+        "name": "Veg Hakka Noodles",
+        "veg_type": "veg",
+        "spice_level": 1,
+        "allergens": [
+          "gluten",
+          "soy"
+        ],
+        "price": 286,
+        "rating": 3.9,
+        "eta_minutes": 42
+      },
+      {
+        "id": "D0452",
+        "name": "Schezwan Fried Rice",
+        "veg_type": "veg",
+        "spice_level": 4,
+        "allergens": [
+          "soy"
+        ],
+        "price": 286,
+        "rating": 4.4,
+        "eta_minutes": 42
+      },
+      {
+        "id": "D0453",
+        "name": "Schezwan Fried Rice",
+        "veg_type": "veg",
+        "spice_level": 5,
+        "allergens": [
+          "soy"
+        ],
+        "price": 228,
+        "rating": 4.4,
+        "eta_minutes": 57
+      },
+      {
+        "id": "D0454",
+        "name": "Kung Pao Chicken",
+        "veg_type": "nonveg",
+        "spice_level": 5,
+        "allergens": [
+          "peanut",
+          "soy"
+        ],
+        "price": 343,
+        "rating": 3.2,
+        "eta_minutes": 45
+      },
+      {
+        "id": "D0455",
+        "name": "Schezwan Fried Rice",
+        "veg_type": "veg",
+        "spice_level": 5,
+        "allergens": [
+          "soy"
+        ],
+        "price": 286,
+        "rating": 4.5,
+        "eta_minutes": 47
+      },
+      {
+        "id": "D0456",
+        "name": "Veg Hakka Noodles",
+        "veg_type": "veg",
+        "spice_level": 2,
+        "allergens": [
+          "gluten",
+          "soy"
+        ],
+        "price": 343,
+        "rating": 3.7,
+        "eta_minutes": 57
+      },
+      {
+        "id": "D0457",
+        "name": "Veg Manchurian (Large)",
+        "veg_type": "veg",
+        "spice_level": 4,
+        "allergens": [
+          "gluten",
+          "soy"
+        ],
+        "price": 286,
+        "rating": 4.4,
+        "eta_minutes": 37
+      },
+      {
+        "id": "D0459",
+        "name": "Schezwan Fried Rice (Special)",
+        "veg_type": "veg",
+        "spice_level": 5,
+        "allergens": [
+          "soy"
+        ],
+        "price": 228,
+        "rating": 3.9,
+        "eta_minutes": 45
+      },
+      {
+        "id": "D0460",
+        "name": "Veg Manchurian (Special)",
+        "veg_type": "veg",
+        "spice_level": 3,
+        "allergens": [
+          "gluten",
+          "soy"
+        ],
+        "price": 228,
+        "rating": 3.5,
+        "eta_minutes": 57
+      },
+      {
+        "id": "D0461",
+        "name": "Veg Manchurian (Special)",
+        "veg_type": "veg",
+        "spice_level": 3,
+        "allergens": [
+          "gluten",
+          "soy"
+        ],
+        "price": 228,
+        "rating": 3.8,
+        "eta_minutes": 39
+      },
+      {
+        "id": "D0463",
+        "name": "Veg Manchurian (Regular)",
+        "veg_type": "veg",
+        "spice_level": 4,
+        "allergens": [
+          "gluten",
+          "soy"
+        ],
+        "price": 286,
+        "rating": 3.8,
+        "eta_minutes": 39
+      },
+      {
+        "id": "D0464",
+        "name": "Egg Fried Rice (Large)",
+        "veg_type": "egg",
+        "spice_level": 2,
+        "allergens": [
+          "egg",
+          "soy"
+        ],
+        "price": 286,
+        "rating": 4.8,
+        "eta_minutes": 42
+      },
+      {
+        "id": "D0465",
+        "name": "Veg Hakka Noodles (Combo)",
+        "veg_type": "veg",
+        "spice_level": 2,
+        "allergens": [
+          "gluten",
+          "soy"
+        ],
+        "price": 228,
+        "rating": 3.8,
+        "eta_minutes": 37
+      },
+      {
+        "id": "D0467",
+        "name": "Kung Pao Chicken (Large)",
+        "veg_type": "nonveg",
+        "spice_level": 5,
+        "allergens": [
+          "peanut",
+          "soy"
+        ],
+        "price": 286,
+        "rating": 3.7,
+        "eta_minutes": 37
+      },
+      {
+        "id": "D0468",
+        "name": "Kung Pao Chicken (Regular)",
+        "veg_type": "nonveg",
+        "spice_level": 4,
+        "allergens": [
+          "peanut",
+          "soy"
+        ],
+        "price": 343,
+        "rating": 4.5,
+        "eta_minutes": 47
+      },
+      {
+        "id": "D0469",
+        "name": "Egg Fried Rice (Large)",
+        "veg_type": "egg",
+        "spice_level": 2,
+        "allergens": [
+          "egg",
+          "soy"
+        ],
+        "price": 228,
+        "rating": 4.1,
+        "eta_minutes": 47
+      },
+      {
+        "id": "D0470",
+        "name": "Egg Fried Rice (Special)",
+        "veg_type": "egg",
+        "spice_level": 3,
+        "allergens": [
+          "egg",
+          "soy"
+        ],
+        "price": 228,
+        "rating": 4.1,
+        "eta_minutes": 37
+      },
+      {
+        "id": "D0471",
+        "name": "Egg Fried Rice (Regular)",
+        "veg_type": "egg",
+        "spice_level": 3,
+        "allergens": [
+          "egg",
+          "soy"
+        ],
+        "price": 228,
+        "rating": 3.9,
+        "eta_minutes": 42
+      },
+      {
+        "id": "D0472",
+        "name": "Veg Hakka Noodles (Regular)",
+        "veg_type": "veg",
+        "spice_level": 1,
+        "allergens": [
+          "gluten",
+          "soy"
+        ],
+        "price": 286,
+        "rating": 4.1,
+        "eta_minutes": 45
+      },
+      {
+        "id": "D0473",
+        "name": "Kung Pao Chicken (Special)",
+        "veg_type": "nonveg",
+        "spice_level": 4,
+        "allergens": [
+          "peanut",
+          "soy"
+        ],
+        "price": 286,
+        "rating": 4.8,
+        "eta_minutes": 42
+      },
+      {
+        "id": "D0475",
+        "name": "Veg Hakka Noodles (Regular)",
+        "veg_type": "veg",
+        "spice_level": 3,
+        "allergens": [
+          "gluten",
+          "soy"
+        ],
+        "price": 343,
+        "rating": 3.9,
+        "eta_minutes": 52
+      }
+    ],
+    "blocked": [
+      {
+        "name": "Chilli Paneer (Large)",
+        "reasons": [
+          "contains dairy, which the user is allergic to"
+        ]
+      },
+      {
+        "name": "Chilli Paneer (Regular)",
+        "reasons": [
+          "contains dairy, which the user is allergic to"
+        ]
+      },
+      {
+        "name": "Chilli Paneer (Combo)",
+        "reasons": [
+          "contains dairy, which the user is allergic to"
+        ]
+      },
+      {
+        "name": "Chilli Paneer (Special)",
+        "reasons": [
+          "contains dairy, which the user is allergic to"
+        ]
+      }
+    ]
+  }
+}

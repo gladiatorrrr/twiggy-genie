@@ -200,3 +200,25 @@ describe("profile used by a turn (C24)", () => {
     expect(profileDiffers(user, { ...same, budget: 500 })).toBe(true);
   });
 });
+
+describe("why Genie could not answer", () => {
+  it("a used-up daily quota keeps the server's words and offers no retry", () => {
+    const state = run(
+      send(),
+      ev("start", { conversation_id: "c1" }),
+      ev("error", { code: "GENIE_QUOTA_EXHAUSTED", message: "Genie has used up today's AI quota.", retry_after: 5400 }),
+      ev("done", {}),
+    );
+    const block = state.turns[0].blocks.at(-1)!;
+    expect(block.kind === "error" && block.error).toMatchObject({
+      code: "GENIE_QUOTA_EXHAUSTED", message: "Genie has used up today's AI quota.", retryable: false,
+    }); // prettier-ignore
+  });
+
+  it("a short busy wait is retryable after the server's wait", () => {
+    const state = run(send(), ev("start", {}), ev("error", { code: "GENIE_BUSY", message: "busy", retry_after: 16 }), ev("done", {}));
+    const block = state.turns[0].blocks.at(-1)!;
+    expect(block.kind === "error" && block.error).toMatchObject({ code: "GENIE_BUSY", retryable: true, retryAfter: 16 });
+  });
+});
+

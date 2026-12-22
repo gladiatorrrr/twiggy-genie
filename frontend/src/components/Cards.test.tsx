@@ -1,7 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-import { ConfirmCard, ErrorNote, PreviewCard } from "./Cards";
+import { CartPanel, PREVIEW_MESSAGE, budgetUse } from "./CartPanel";
+import { ConfirmCard, countdown, ErrorNote, PreviewCard, previewLine } from "./Cards";
 import { ToolTrace } from "./ToolTrace";
 import { chatError } from "../lib/chat";
 
@@ -21,6 +22,8 @@ describe("PreviewCard", () => {
     expect(screen.getByText("City centre, Hyderabad")).toBeInTheDocument();
     expect(screen.getByText(/comes from the restaurant/)).toBeInTheDocument();
     expect(screen.getByText(/Genie will ask you once more/)).toBeInTheDocument();
+    expect(screen.getByText("Allergen info comes from restaurant tags.")).toBeInTheDocument();
+    expect(screen.getByText("Paneer Biryani")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Confirm order" }));
     expect(onConfirm).toHaveBeenCalledOnce();
   });
@@ -87,4 +90,38 @@ describe("ToolTrace", () => {
     expect(screen.getByText('dish_id: "D1456"')).toBeInTheDocument();
     expect(screen.getByText("ALLERGEN_BLOCKED: contains egg")).toBeInTheDocument();
   });
+});
+
+describe("CartPanel", () => {
+  const cart = {
+    restaurant: { id: "R1", name: "Royal Co 19" },
+    items: [{ dish: { id: "D1", name: "Egg Fried Rice", price: 300, veg_type: "egg" }, quantity: 3, line_total: 900 }],
+    total: 900, eta_minutes: 40, over_budget: true, default_budget: 600,
+  }; // prettier-ignore
+
+  it("shows the lines with their food mark, the bill and the budget, and Preview only sends a message", async () => {
+    const onSend = vi.fn();
+    render(<CartPanel cart={cart} onSend={onSend} />);
+    expect(screen.getByRole("img", { name: "Contains egg" })).toBeInTheDocument();
+    expect(screen.getByText("₹300 over")).toBeInTheDocument();
+    expect(screen.getByRole("meter", { name: "Budget used" })).toHaveAttribute("aria-valuenow", "100");
+    await userEvent.click(screen.getByRole("button", { name: /Preview order/ }));
+    expect(onSend).toHaveBeenCalledExactlyOnceWith(PREVIEW_MESSAGE);
+  });
+
+  it("has an empty state and no Preview button with nothing in it", () => {
+    render(<CartPanel cart={{ items: [], total: 0 }} onSend={() => undefined} />);
+    expect(screen.getByText("Your cart is empty.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Preview order/ })).toBeNull();
+  });
+});
+
+it("budget use, preview lines and the countdown", () => {
+  expect(budgetUse(300, 600)).toEqual({ percent: 50, over: false });
+  expect(budgetUse(300, null)).toBeNull();
+  expect(previewLine("2 x Paneer Tikka [D0101]")).toEqual({ quantity: "2", name: "Paneer Tikka", id: "D0101" });
+  expect(previewLine("odd text")).toEqual({ quantity: "", name: "odd text", id: "" });
+  const now = Date.parse("2026-12-22T10:00:00Z");
+  expect(countdown("2026-12-22T10:12:05Z", now)).toBe("12:05");
+  expect(countdown("2026-12-22T09:59:00Z", now)).toBeNull();
 });

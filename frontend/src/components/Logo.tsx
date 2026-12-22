@@ -1,15 +1,16 @@
+/** Twiggy's own mark: a twig with a leaf and a genie's sparkle, in chilli and turmeric. */
 export function Logo({ compact = false }: { compact?: boolean }) {
   return (
     <span className="logo" aria-label="Twiggy Genie">
       <svg className="logo-mark" viewBox="0 0 64 64" aria-hidden="true">
-        <rect width="64" height="64" rx="16" fill="var(--leaf-700)" />
-        <path d="M32 12l4.6 11.4L48 28l-11.4 4.6L32 44l-4.6-11.4L16 28l11.4-4.6z" fill="var(--saffron)" />
-        <circle cx="46" cy="46" r="4" fill="var(--saffron)" />
-        <circle cx="19" cy="45" r="2.5" fill="var(--leaf-100)" />
+        <rect width="64" height="64" rx="18" fill="var(--brand)" />
+        <path d="M20 46c8-4 14-12 18-24" stroke="#fff" strokeWidth="5" strokeLinecap="round" fill="none" />
+        <path d="M30 33c-7 1-11-3-12-9 7-1 11 3 12 9z" fill="#fff" />
+        <path d="M46 12l2.4 5.6L54 20l-5.6 2.4L46 28l-2.4-5.6L38 20l5.6-2.4z" fill="var(--turmeric)" />
       </svg>
       {!compact && (
         <span className="logo-text">
-          Twiggy <em>Genie</em>
+          Twiggy<em>Genie</em>
         </span>
       )}
     </span>

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link } from "react-router";
 
 import { Logo } from "../components/Logo";
 import { CitySelect, DietPicker } from "../components/ProfileFields";
@@ -8,7 +8,6 @@ import { useAuth } from "../lib/auth";
 
 export function Signup() {
   const { signIn } = useAuth();
-  const navigate = useNavigate();
   const [form, setForm] = useState({ name: "", email: "", password: "", city: "Bengaluru" });
   const [diet, setDiet] = useState<Diet>("veg");
   const [busy, setBusy] = useState(false);
@@ -20,8 +19,8 @@ export function Signup() {
     setBusy(true);
     setError(null);
     try {
+      // Signed in, the signup page itself moves on: to the chat, or the profile if it lacks basics.
       await signIn((await api.signup({ ...form, diet })).access_token);
-      navigate("/profile?welcome=1"); // next: allergies, address and budget
     } catch (failure) {
       setError(failure instanceof ApiError ? failure.message : "Something went wrong. Try again.");
     } finally {
@@ -32,7 +31,9 @@ export function Signup() {
   return (
     <div className="auth-page narrow">
       <header className="auth-brand">
-        <Logo />
+        <Link to="/login" aria-label="Back to the start">
+          <Logo />
+        </Link>
       </header>
       <form className="panel" onSubmit={submit}>
         <h1>Create an account</h1>

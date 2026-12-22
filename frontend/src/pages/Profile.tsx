@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
+import { ArrowLeft } from "lucide-react";
 
-import { Logo } from "../components/Logo";
+import { TopBar } from "../components/TopBar";
 import { AllergenPicker, allergenList, CitySelect, DietPicker } from "../components/ProfileFields";
 import { api, ApiError, type Diet } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -42,20 +43,19 @@ export function Profile() {
       setUser(updated);
       setAddress(updated.address_line);
       setState({ busy: false, error: null, saved: true });
-      if (welcome) navigate("/");
+      if (welcome) navigate("/chat", { replace: true });
     } catch (failure) {
       setState({ busy: false, error: failure instanceof ApiError ? failure.message : "Could not save.", saved: false });
     }
   };
 
   return (
-    <div className="auth-page narrow">
-      <header className="auth-brand">
-        <Logo />
-        <Link to="/" className="button ghost small">
-          ← Back to chat
+    <div className="app">
+      <TopBar />
+      <main className="page narrow-page" aria-label="Your profile">
+        <Link to="/chat" className="button ghost small back">
+          <ArrowLeft size={16} aria-hidden="true" /> Back to chat
         </Link>
-      </header>
       <form className="panel" onSubmit={submit}>
         <h1>{welcome ? "Tell Genie about you" : "Your profile"}</h1>
         <p className="muted">Genie uses this on every order: it never shows dishes that break your diet or allergies.</p>
@@ -92,6 +92,7 @@ export function Profile() {
           {state.busy ? "Saving…" : welcome ? "Save and start chatting" : "Save"}
         </button>
       </form>
+      </main>
     </div>
   );
 }

@@ -7,6 +7,7 @@
  */
 
 import type { Cart, User } from "./api";
+import { toResults, type ResultsView } from "./results";
 import type { SSEEvent } from "./sse";
 import { json } from "./sse";
 
@@ -67,6 +68,7 @@ export type Block =
   | { kind: "text"; text: string }
   | { kind: "save_offer"; allergens: string[] }
   | { kind: "tools"; tools: ToolTrace[] }
+  | { kind: "results"; results: ResultsView }
   | { kind: "preview"; preview: Preview }
   | { kind: "confirm"; confirm: ConfirmNeeded }
   | { kind: "order"; order: PlacedOrder }
@@ -155,7 +157,7 @@ const RETRYABLE = new Set([
 ]); // prettier-ignore
 
 const FRIENDLY: Record<string, string> = {
-  GENIE_BUSY: "Genie is busy right now: the AI service has reached its limit. Try again in a minute.",
+  GENIE_BUSY: "Genie is busy right now: the AI service has reached its per-minute limit. Try again shortly.",
   TURN_IN_PROGRESS: "Genie is still answering your last message. Give it a moment.",
   CONVERSATION_NOT_FOUND: "That conversation has ended. Your next message starts a new one.",
 };
@@ -230,6 +232,9 @@ function onEvent(state: ChatState, event: SSEEvent): ChatState {
       if (data.name === "add_to_cart" && data.ok) return { ...next, activePreview: null, activeConfirm: null };
       return next;
     }
+    case "results":
+      // Cards come from the cleaned tool data the model was given, never from parsing its text.
+      return pushBlock(state, { kind: "results", results: toResults(String(data.tool ?? ""), data.data) });
     case "cart":
       return { ...state, cart: data as Cart };
     case "chat_rules":
@@ -262,7 +267,10 @@ function onEvent(state: ChatState, event: SSEEvent): ChatState {
         activeConfirm: null,
       };
     case "error":
-      return pushBlock(state, { kind: "error", error: chatError(data.code ?? "ERROR", data.message ?? "") });
+      return pushBlock(state, {
+        kind: "error",
+        error: chatError(data.code ?? "ERROR", data.message ?? "", typeof data.retry_after === "number" ? data.retry_after : null),
+      });
     case "done":
       return {
         ...updateLastTurn(state, (turn) => ({ ...turn, done: true, meta: data as TurnMeta })),
