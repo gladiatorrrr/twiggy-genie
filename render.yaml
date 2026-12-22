@@ -1,0 +1,21 @@
+# Render blueprint: https://render.com/docs/blueprint-spec
+# Creates the web service. The database is on Neon; see "Deploy" in README.md.
+services:
+  - type: web
+    name: twiggy
+    runtime: docker
+    plan: free
+    region: singapore # closest to India
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      # sync: false means Render asks for the value. Never put secrets in this file.
+      - key: DATABASE_URL # Neon, pooled: the host contains "-pooler"
+        sync: false
+      - key: DIRECT_DATABASE_URL # the same without "-pooler", for migrations
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CORS_ORIGINS # websites that may call the API from a browser
+        value: http://localhost:3000,http://localhost:5173,http://localhost:6274

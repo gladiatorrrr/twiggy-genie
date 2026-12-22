@@ -1,0 +1,10 @@
+# Only the backend and the dataset are needed. Never copy secrets or local environments.
+*
+!backend
+!data/raw
+**/.env*
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+backend/tests
