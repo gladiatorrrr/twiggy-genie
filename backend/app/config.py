@@ -13,6 +13,9 @@ class Settings(BaseSettings):
 
     database_url: str
     direct_database_url: str | None = None  # for migrations, when database_url is a pooler
+    # Connections kept open per process, plus extra ones opened under load. 0: no pool.
+    db_pool_size: int = Field(default=5, ge=0)
+    db_max_overflow: int = Field(default=10, ge=0)
     jwt_secret: str = Field(min_length=32)  # no default: the app must not start without one
     access_token_hours: int = Field(default=24, gt=0)
     eval_token_hours: int = Field(default=24 * 7, gt=0)

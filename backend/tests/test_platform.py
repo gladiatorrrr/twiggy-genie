@@ -8,7 +8,7 @@ from sqlalchemy.exc import OperationalError
 
 from app.config import Settings
 from app.core.rate_limit import auth_rate_limit, eval_rate_limit
-from app.db import get_db
+from app.db import get_db, pool_options
 from app.main import app
 
 
@@ -33,6 +33,19 @@ def test_cors_allows_only_configured_origins(client):
     other = client.get("/health", headers={"Origin": "https://evil.example"})
     assert allowed.headers["access-control-allow-origin"] == "http://localhost:3000"
     assert "access-control-allow-origin" not in other.headers
+
+
+def test_pool_size_zero_means_no_pool():
+    from sqlalchemy.pool import NullPool
+
+    assert pool_options(0, 10) == {"poolclass": NullPool}
+    small = pool_options(2, 3)
+    assert (small["pool_size"], small["max_overflow"], small["pool_pre_ping"]) == (2, 3, True)
+    defaults = Settings(_env_file=None, database_url="postgres://u:p@h/d", jwt_secret="x" * 32)
+    assert (defaults.db_pool_size, defaults.db_max_overflow) == (5, 10)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, database_url="postgres://u:p@h/d", jwt_secret="x" * 32,
+                 db_pool_size=-1)  # fmt: skip
 
 
 def test_config_defaults_and_validation(monkeypatch):
