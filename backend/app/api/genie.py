@@ -1,6 +1,5 @@
 """POST /api/genie/chat: talk to Genie. The reply streams as server-sent events."""
 
-import json
 import uuid
 from collections.abc import AsyncIterator
 from functools import cache
@@ -13,6 +12,7 @@ from pydantic import BaseModel, Field
 from app.api.deps import CurrentUser
 from app.config import settings
 from app.core.errors import AppError, ErrorCode
+from app.core.sse import STREAM_HEADERS, sse
 from app.db import SessionLocal
 from app.genie import store
 from app.genie.agent import Genie
@@ -42,10 +42,6 @@ def default_llm() -> LLM:
 def get_llm() -> LLM:
     """Tests replace this with a scripted model."""
     return default_llm()
-
-
-def sse(event_type: str, data: dict) -> str:
-    return f"event: {event_type}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
 
 
 @router.post(
@@ -83,5 +79,5 @@ async def chat(body: ChatRequest, request: Request, user: CurrentUser) -> Stream
     return StreamingResponse(
         events(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers=STREAM_HEADERS,
     )

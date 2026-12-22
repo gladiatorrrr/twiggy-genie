@@ -5,7 +5,7 @@ the user id and only ever touches that user's rows.
 """
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -14,8 +14,12 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.core.errors import AppError, ErrorCode
+from app.core.order_status import OrderStatus
 from app.genie.gate import PendingPreview
-from app.models import GenieConversation, GenieMessage
+from app.models import GenieConversation, GenieMessage, User
+from app.schemas.user import ProfileUpdate
+from app.services.orders import list_orders
+from app.services.users import update_profile
 
 BUSY_TIMEOUT = timedelta(seconds=150)  # longer than any turn: a crashed turn frees itself
 
@@ -26,6 +30,10 @@ class TurnStart:
     turn: int
     pending: PendingPreview | None
     history: list[dict[str, str]]  # earlier turns, as plain user and assistant text
+    past_orders: list[dict[str, Any]] = field(default_factory=list)  # for "your usual"
+    user_id: uuid.UUID | None = None
+    chat_rules: dict[str, Any] | None = None  # see genie/chat_rules.py
+    profile_seen: dict[str, Any] | None = None  # the profile the last turn ran with
 
 
 def check_rate_limit(db: Session, user_id: uuid.UUID, now: datetime) -> None:
@@ -95,8 +103,40 @@ def start_turn(
     )
     db.commit()
     return TurnStart(
-        conversation.id, claimed, PendingPreview.from_json(conversation.pending_preview), history
+        conversation.id,
+        claimed,
+        PendingPreview.from_json(conversation.pending_preview),
+        history,
+        past_orders(db, user_id),
+        user_id,
+        conversation.chat_rules,
+        conversation.profile_seen,
     )
+
+
+def past_orders(db: Session, user_id: uuid.UUID, count: int = 3) -> list[dict[str, Any]]:
+    """The user's latest orders, for "your usual".
+
+    Read here, not through a tool, so the MCP server keeps exactly the 8 tools of the contract.
+    Read-only and only this user's rows; ordering it again still goes through add_to_cart, which
+    checks diet, allergens and availability again, and through the confirmation gate.
+    """
+    user = db.get(User, user_id)
+    assert user is not None
+    recent = [o for o in list_orders(db, user, 10) if o.status != OrderStatus.CANCELLED]
+    return [
+        {
+            "date": order.placed_at.date().isoformat(),
+            "restaurant": order.restaurant_name[:60],
+            "restaurant_id": order.restaurant_id,
+            "items": [
+                {"id": line.dish_id, "name": line.name[:60], "quantity": line.quantity}
+                for line in order.items
+            ],
+            "total": order.total,
+        }
+        for order in recent[:count]
+    ]
 
 
 def earlier_turns(db: Session, conversation_id: uuid.UUID, turn: int) -> list[dict[str, str]]:
@@ -151,3 +191,31 @@ def finish_turn(
         .values(busy_since=None)
     )
     db.commit()
+
+
+def save_profile_seen(db: Session, conversation_id: uuid.UUID, profile: dict[str, Any]) -> None:
+    db.execute(
+        update(GenieConversation)
+        .where(GenieConversation.id == conversation_id)
+        .values(profile_seen=profile)
+    )
+    db.commit()
+
+
+def save_chat_rules(db: Session, conversation_id: uuid.UUID, rules: dict[str, Any]) -> None:
+    db.execute(
+        update(GenieConversation)
+        .where(GenieConversation.id == conversation_id)
+        .values(chat_rules=rules)
+    )
+    db.commit()
+
+
+def save_allergies_to_profile(db: Session, user_id: uuid.UUID, allergies: list[str]) -> User:
+    """Called only after the user's explicit "save it". Adds to the profile, never removes."""
+    user = db.get(User, user_id)
+    assert user is not None
+    current = [*(a.value for a in user.allergens), *user.other_allergens]
+    return update_profile(
+        db, user, ProfileUpdate(allergens=list(dict.fromkeys(current + allergies)))
+    )

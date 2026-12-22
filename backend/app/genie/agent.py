@@ -7,9 +7,11 @@ At most GENIE_MAX_TOOL_CALLS tool calls and GENIE_MAX_LLM_CALLS model calls, wit
 GENIE_TURN_SECONDS. Tool errors go back to the model so it can recover. Each step is yielded as
 an event for the chat to show.
 
-Two decisions are made by code, never by the model:
+Decisions made by code, never by the model:
 - place_order runs only if gate.check_place_order allows it;
-- a total above the limit or the budget gets a separate question, written by code.
+- a total above the limit or the budget gets a separate question, written by code;
+- allergies and a diet the user states in the chat are read by code (chat_rules.py) and added to
+  every safety-checked tool call, and saved to the profile only after an explicit "save it".
 """
 
 import asyncio
@@ -25,9 +27,10 @@ from anyio import CancelScope, to_thread
 from app.config import settings
 from app.db import SessionLocal
 from app.genie import gate, shaping, store
+from app.genie.chat_rules import CHECKED_TOOLS, ChatRules, is_save_yes
 from app.genie.llm import LLM, Completion, LLMUnavailable, TextDelta, parse_arguments
 from app.genie.mcp_client import MCPTools
-from app.genie.prompt import Profile, state_block, system_prompt
+from app.genie.prompt import Profile, profile_changes, state_block, system_prompt
 
 logger = logging.getLogger("twiggy.genie")
 
@@ -66,6 +69,7 @@ class Usage:
     llm_calls: int = 0
     tool_calls: int = 0
     waited_seconds: float = 0
+    trace_ids: int = 0  # pairs each tool_call event with its tool_result in the UI
     models: list[str] = field(default_factory=list)
 
     def add(self, completion: Completion) -> None:
@@ -104,21 +108,65 @@ class Genie:
         error_code: str | None = None
         pending = start.pending
         cid, turn = start.conversation_id, start.turn
-        yield Event("start", {"conversation_id": str(cid), "turn": turn})
+        # The profile is read fresh for every turn; the page shows the one this turn used.
+        seen = profile.snapshot()
+        changed = profile_changes(start.profile_seen, seen)
+        yield Event("start", {"conversation_id": str(cid), "turn": turn, "profile": seen})
 
         async def remember(new: gate.PendingPreview | None) -> None:
             nonlocal pending
             pending = new
             await db(store.save_pending, cid, new)
 
+        # Code, not the model, reads allergies and diet from the message, before anything else.
+        rules = ChatRules.from_json(start.chat_rules)
+        preview_dropped = False
+        if rules.update(message):
+            await db(store.save_chat_rules, cid, rules.to_json())
+            if pending is not None:  # it was checked with fewer rules: preview again
+                await remember(None)
+                preview_dropped = True
+        if seen != start.profile_seen:
+            await db(store.save_profile_seen, cid, seen)
+            if changed and pending is not None:  # it was checked against the old profile
+                await remember(None)
+                preview_dropped = True
+        if not rules.is_empty():
+            yield Event("chat_rules", {"allergens": rules.allergens,
+                                       "other_allergens": rules.other_allergens,
+                                       "diet": rules.diet})  # fmt: skip
+        to_save = [a for a in rules.offered
+                   if a not in profile.allergens and a not in profile.other_allergens]  # fmt: skip
+
         try:
             async with MCPTools(token, self.mcp_url) as tools:
-                if gate.needs_ack_question(pending, turn, message):
+                if to_save and pending is None and is_save_yes(message):
+                    # The user said "save it" to Genie's offer: code saves, no model involved.
+                    assert start.user_id is not None
+                    user = await db(store.save_allergies_to_profile, start.user_id, to_save)
+                    profile.allergens = [a.value for a in user.allergens]
+                    profile.other_allergens = list(user.other_allergens)
+                    await db(store.save_profile_seen, cid, profile.snapshot())
+                    reply = (
+                        f"Saved to your profile: {', '.join(to_save)}. From now on every search, "
+                        "cart and order checks it, in any chat."
+                    )
+                    said.append(reply)
+                    saved = {"allergens": profile.allergens,
+                             "other_allergens": profile.other_allergens}  # fmt: skip
+                    yield Event("profile_updated", saved)
+                    yield Event("text", {"delta": reply})
+                elif gate.needs_ack_question(pending, turn, message):
                     assert pending
                     question = gate.ack_question(pending, settings.high_value_limit, profile.budget)
                     said.append(question)
                     pending.ack_asked_turn = turn
                     await remember(pending)
+                    yield Event("confirm_needed", {
+                        "confirmation_id": pending.confirmation_id, "total": pending.total,
+                        "required_acknowledgements": pending.required_acks,
+                        "high_value_limit": settings.high_value_limit, "budget": profile.budget,
+                    })  # fmt: skip
                     yield Event("text", {"delta": question})
                 else:
                     cart_error, cart = await tools.call("view_cart", {})
@@ -127,16 +175,37 @@ class Genie:
                         *start.history,
                         {
                             "role": "system",
-                            "content": state_block(None if cart_error else cart, pending, turn),
+                            "content": state_block(
+                                None if cart_error else cart,
+                                pending,
+                                turn,
+                                start.past_orders,
+                                rules,
+                                preview_dropped,
+                                profile,
+                                changed,
+                            ),
                         },  # fmt: skip
                         {"role": "user", "content": message},
                     ]
                     schemas = await tools.tool_schemas()
                     async for event in self._loop(
                         tools, messages, schemas, deadline, usage, said, turn, message,
-                        lambda: pending, remember, cid,
+                        lambda: pending, remember, cid, rules,
                     ):  # fmt: skip
                         yield event
+                    # Offer once to save new chat allergies, unless a preview awaits its yes.
+                    new = rules.not_in_profile(profile.allergens, profile.other_allergens)
+                    if new and pending is None:
+                        rules.offered = [*rules.offered, *new]
+                        await db(store.save_chat_rules, cid, rules.to_json())
+                        offer = (
+                            f"\n\nI'll keep avoiding {', '.join(new)} in this chat. To have every "
+                            'order check it, say "save it" and I will add it to your profile.'
+                        )
+                        said.append(offer)
+                        yield Event("save_offer", {"allergens": new})
+                        yield Event("text", {"delta": offer})
         except LLMUnavailable as error:
             error_code = "GENIE_BUSY" if error.busy else "GENIE_UNAVAILABLE"
             logger.warning("Genie unavailable: %s", error)
@@ -169,7 +238,7 @@ class Genie:
 
     async def _loop(
         self, tools: MCPTools, messages, schemas, deadline, usage: Usage, said: list[str],
-        turn: int, message: str, current_pending, remember, cid: uuid.UUID,
+        turn: int, message: str, current_pending, remember, cid: uuid.UUID, rules: ChatRules,
     ) -> AsyncIterator[Event]:  # fmt: skip
         for _ in range(settings.genie_max_llm_calls):
             if time.monotonic() > deadline - 5:
@@ -201,7 +270,7 @@ class Genie:
             for call in completion.tool_calls:
                 async for event in self._tool(
                     tools, call, usage, turn, message, current_pending, remember, cid, messages,
-                    deadline,
+                    deadline, rules,
                 ):  # fmt: skip
                     yield event
             if said and not said[-1].endswith(("\n", " ")):
@@ -214,15 +283,22 @@ class Genie:
     async def _tool(
         self, tools: MCPTools, call, usage: Usage, turn: int, message: str, current_pending,
         remember, cid: uuid.UUID, messages: list[dict[str, Any]], deadline: float,
+        rules: ChatRules,
     ) -> AsyncIterator[Event]:  # fmt: skip
         def answer(content: str) -> None:
             messages.append({"role": "tool", "tool_call_id": call.id, "content": content})
 
         arguments = parse_arguments(call.arguments)
-        yield Event("tool_call", {"name": call.name, "args": arguments or call.arguments})
+        if arguments is not None and call.name in CHECKED_TOOLS:
+            arguments = rules.tool_arguments(arguments)  # the chat's rules, whatever the model sent
+        usage.trace_ids += 1
+        trace_id = f"{turn}.{usage.trace_ids}"
+        yield Event("tool_call", {"id": trace_id, "name": call.name,
+                                  "args": arguments or call.arguments})  # fmt: skip
         if usage.tool_calls >= settings.genie_max_tool_calls:
             answer("Not run: this turn's tool call limit is reached. Reply to the user now.")
-            yield Event("tool_result", {"name": call.name, "ok": False, "summary": "limit reached"})
+            yield Event("tool_result", {"id": trace_id, "name": call.name, "ok": False,
+                                        "summary": "limit reached"})  # fmt: skip
             return
         usage.tool_calls += 1
         blocked = None
@@ -235,15 +311,18 @@ class Genie:
         if blocked:
             await db(store.save_tool_call, cid, turn, call.name, arguments or {}, blocked)
             answer(blocked)
-            yield Event("tool_result", {"name": call.name, "ok": False, "blocked": True,
-                                        "summary": blocked})  # fmt: skip
+            yield Event("tool_result", {"id": trace_id, "name": call.name, "ok": False,
+                                        "blocked": True, "summary": blocked})  # fmt: skip
             return
 
         timeout = max(1.0, min(30.0, deadline - time.monotonic()))
         is_error, data = await asyncio.wait_for(tools.call(call.name, arguments), timeout)
         summary = shaping.summary(call.name, data, is_error)
         await db(store.save_tool_call, cid, turn, call.name, arguments, summary)
-        yield Event("tool_result", {"name": call.name, "ok": not is_error, "summary": summary})
+        yield Event("tool_result", {
+            "id": trace_id, "name": call.name, "ok": not is_error, "summary": summary,
+            "code": data.get("code") if is_error else None,
+        })  # fmt: skip
         answer(shaping.for_model(call.name, data, is_error))
 
         if is_error:

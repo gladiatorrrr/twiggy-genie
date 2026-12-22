@@ -22,6 +22,7 @@ from openai import AsyncOpenAI
 from app.config import Settings
 
 logger = logging.getLogger("twiggy.genie")
+MAX_BAD_OUTPUT = 2  # tries per model call when the provider refuses the model's output
 ERROR_COOLDOWN = 20  # seconds before retrying a provider that failed with a server error
 
 
@@ -162,7 +163,7 @@ class ChainLLM:
     ) -> AsyncIterator[TextDelta | Completion]:
         """Try each provider not cooling down, in order. When all are, wait for the soonest if
         that is short and the turn has time; otherwise give up with LLMUnavailable."""
-        busy, failures, waited = False, [], 0.0
+        busy, failures, waited, bad_output = False, [], 0.0, 0
         for _ in range(len(self.providers) + 4):  # a few rounds at most
             for provider in self.providers:
                 if self.cooling[provider.label] > time.monotonic():
@@ -193,6 +194,17 @@ class ChainLLM:
                                    provider.label, provider.model, status,
                                    type(error).__name__)  # fmt: skip
                     failures.append(f"{provider.label}: {status or type(error).__name__}")
+                except openai.APIError as error:
+                    # An error sent inside the stream, e.g. Groq refusing the model's own tool call
+                    # (tool_use_failed). The next try usually works: a model's output varies.
+                    if started:
+                        raise LLMUnavailable(False, f"{provider.label} failed mid-reply") from error
+                    bad_output += 1
+                    logger.warning("LLM output refused provider=%s model=%s: %s",
+                                   provider.label, provider.model, str(error)[:300])  # fmt: skip
+                    failures.append(f"{provider.label}: output refused")
+                    if bad_output >= MAX_BAD_OUTPUT:
+                        raise LLMUnavailable(False, "; ".join(failures[-4:])) from error
             # Every provider is cooling down. Wait for the first one, if it is worth it.
             now = time.monotonic()
             pause = max(0.0, min(self.cooling.values()) - now)

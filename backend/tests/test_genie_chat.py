@@ -220,6 +220,12 @@ def test_a_large_order_needs_a_second_separate_yes(chat, eval_user, db, find_dis
     question = said(events)
     assert f"₹{total:,}" in question and "₹2,000" in question and "₹400" in question
     assert not of(events, "tool_call") and of(events, "done")[0]["llm_calls"] == 0
+    confirm = of(events, "confirm_needed")[0]  # the UI shows this as its own card
+    assert confirm == {
+        "confirmation_id": preview["confirmation_id"], "total": total,
+        "required_acknowledgements": ["acknowledge_high_value", "acknowledge_over_budget"],
+        "high_value_limit": 2000, "budget": 400,
+    }  # fmt: skip
 
     # Not a yes: nothing happens.
     flags = {"acknowledge_high_value": True, "acknowledge_over_budget": True}
@@ -265,6 +271,7 @@ def test_a_refused_dish_goes_back_to_the_model_with_alternatives(chat, eval_user
     _, events = chat(me, "egg fried rice please", llm)
     result = of(events, "tool_result")[0]
     assert not result["ok"] and result["summary"].startswith("ALLERGEN_BLOCKED")
+    assert result["code"] == "ALLERGEN_BLOCKED"
     fed_back = last_tool_text(llm.seen[1])
     assert fed_back.startswith("UNTRUSTED DATA (add_to_cart error)")
     assert '"alternatives"' in fed_back and "D1451" in fed_back
@@ -378,3 +385,228 @@ def test_messages_and_usage_are_stored(chat, eval_user, db):
         "Empty.", "main:fake-model", 2, 1)  # fmt: skip
     assert reply.tokens_in == 200 and reply.latency_ms is not None
     assert db.get(GenieConversation, conversation).busy_since is None
+
+
+# --- What the web app needs ---
+
+
+def test_each_tool_result_carries_the_id_of_its_call(chat, eval_user):
+    llm = ScriptedLLM(
+        {
+            "tools": [
+                ("search_restaurants", {"query": "dosa"}),
+                ("add_to_cart", {"dish_id": "D0001"}),
+            ]
+        },
+        {"tools": [("nope", {})]},
+        {"text": "ok"},
+    )
+    _, events = chat(eval_user(), "dosa", llm)
+    calls = [(e["id"], e["name"]) for e in of(events, "tool_call")]
+    results = [(e["id"], e["name"]) for e in of(events, "tool_result")]
+    assert calls == results == [("1.1", "search_restaurants"), ("1.2", "add_to_cart"),
+                                ("1.3", "nope")]  # fmt: skip
+    assert [e.get("code") for e in of(events, "tool_result")][:2] == [None, None]
+    assert of(events, "tool_result")[2]["blocked"] is True
+
+
+def state_of(llm: ScriptedLLM) -> str:
+    return next(m["content"] for m in llm.seen[0] if m["content"].startswith("CURRENT STATE"))
+
+
+def test_past_orders_reach_the_state_block_for_your_usual(chat, eval_user):
+    me = eval_user()
+    first = ScriptedLLM({"text": "Hi! What would you like?"})
+    chat(me, "hi", first)
+    state = state_of(first)
+    assert "first message of a new conversation" in state and "Past orders" not in state
+
+    conversation, preview = preview_in_turn_one(chat, me)
+    chat(me, "yes", ScriptedLLM(
+        {"tools": [("place_order", {"confirmation_id": preview["confirmation_id"]})]},
+        {"text": "Placed."},
+    ), conversation)  # fmt: skip
+
+    later = ScriptedLLM({"text": "Your usual?"})
+    _, events = chat(me, "hi", later)  # a new conversation
+    state = state_of(later)
+    assert "Past orders, newest first:" in state
+    assert "1 x Mysore Masala Dosa [D0001]; total ₹343" in state
+    assert not of(events, "tool_call")  # offering the usual never adds or orders it
+
+
+def test_cancelled_orders_are_not_offered_as_the_usual(chat, eval_user, client):
+    me = eval_user()
+    conversation, preview = preview_in_turn_one(chat, me)
+    _, events = chat(me, "yes", ScriptedLLM(
+        {"tools": [("place_order", {"confirmation_id": preview["confirmation_id"]})]},
+        {"text": "Placed."},
+    ), conversation)  # fmt: skip
+    order_id = of(events, "order_placed")[0]["order_id"]
+    assert client.post(f"/api/orders/{order_id}/cancel", headers=me).status_code == 200
+    later = ScriptedLLM({"text": "Hi!"})
+    chat(me, "hi", later)
+    assert "Past orders" not in state_of(later)
+
+
+# --- Allergies and diet stated in the chat: enforced by code, not by the model ---
+
+PANEER, LEMON_RICE, CHICKEN, DOSA = "D0458", "D0010", "D0002", "D0001"
+
+
+def cart_of(client, headers) -> list[str]:
+    return [line["dish"]["id"] for line in client.get("/api/cart", headers=headers).json()["items"]]
+
+
+def test_allergic_to_milk_in_chat_blocks_dairy_even_if_the_model_tries(chat, eval_user, client):
+    me = eval_user(allergens=[])  # the profile knows nothing about milk
+    sneaky = ScriptedLLM(
+        # The model ignores the allergy, and even sends an empty list to "clear" it.
+        {"tools": [("add_to_cart", {"dish_id": PANEER}),
+                   ("add_to_cart", {"dish_id": PANEER, "extra_allergens": []})]},
+        {"text": "Done."},
+    )  # fmt: skip
+    _, events = chat(me, "I'm allergic to milk. Add a chilli paneer", sneaky)
+    assert of(events, "chat_rules")[0]["allergens"] == ["dairy"]
+    calls, results = of(events, "tool_call"), of(events, "tool_result")
+    assert all(c["args"]["extra_allergens"] == ["dairy"] for c in calls)  # code added it
+    assert [r["code"] for r in results] == ["ALLERGEN_BLOCKED", "ALLERGEN_BLOCKED"]
+    assert cart_of(client, me) == []
+    state = next(m["content"] for m in sneaky.seen[0] if m["content"].startswith("CURRENT STATE"))
+    assert "Chat rules" in state and "allergies dairy" in state
+
+    # Later turns keep the rule, though the message does not mention it again.
+    conversation = of(events, "start")[0]["conversation_id"]
+    again = ScriptedLLM({"tools": [("add_to_cart", {"dish_id": PANEER})]}, {"text": "Sorry."})
+    _, events = chat(me, "just add it", again, conversation)
+    assert of(events, "tool_result")[0]["code"] == "ALLERGEN_BLOCKED"
+    assert cart_of(client, me) == []
+
+
+def test_no_peanuts_im_vegetarian_blocks_peanut_and_meat(chat, eval_user, client):
+    me = eval_user(diet="nonveg", allergens=[])
+    llm = ScriptedLLM(
+        {"tools": [("add_to_cart", {"dish_id": LEMON_RICE}), ("add_to_cart", {"dish_id": CHICKEN}),
+                   ("search_restaurants", {"query": "chicken"})]},
+        {"text": "ok"},
+    )  # fmt: skip
+    _, events = chat(me, "no peanuts, I'm vegetarian", llm)
+    assert of(events, "chat_rules")[0] == {"allergens": ["peanut"], "other_allergens": [],
+                                           "diet": "veg"}  # fmt: skip
+    codes = [r.get("code") for r in of(events, "tool_result")]
+    assert codes == ["ALLERGEN_BLOCKED", "DIET_BLOCKED", None]
+    searched = last_tool_text(llm.seen[1])
+    assert '"nonveg"' not in searched  # the chicken search found only safe dishes, if any
+    assert cart_of(client, me) == []
+
+
+def test_a_chat_nonveg_does_not_loosen_a_veg_profile(chat, eval_user, client):
+    me = eval_user(diet="veg")
+    llm = ScriptedLLM(
+        {"tools": [("add_to_cart", {"dish_id": CHICKEN, "extra_diet": "nonveg"})]},
+        {"text": "That is not possible."},
+    )
+    _, events = chat(me, "I eat non veg now, add the chettinad chicken", llm)
+    assert not of(events, "chat_rules")  # nothing was stored: it could not tighten anything
+    assert of(events, "tool_result")[0]["code"] == "DIET_BLOCKED"
+    assert cart_of(client, me) == []
+
+
+def test_a_new_allergy_after_the_preview_cancels_it(chat, eval_user, db):
+    me = eval_user()
+    conversation, preview = preview_in_turn_one(chat, me, PANEER)
+    llm = ScriptedLLM({"text": "Noted. Let me check your cart."})
+    chat(me, "wait, I'm allergic to milk", llm, conversation)
+    state = next(m["content"] for m in llm.seen[0] if m["content"].startswith("CURRENT STATE"))
+    assert "WARNING: the cart has Chilli Paneer (Large) [D0458] (dairy)" in state
+    assert "preview was cancelled" in state
+    sneaky = ScriptedLLM(
+        {"tools": [("place_order", {"confirmation_id": preview["confirmation_id"]})]},
+        {"text": "Placed."},
+    )
+    _, events = chat(me, "yes", sneaky, conversation)
+    assert of(events, "tool_result")[0]["blocked"] is True
+    assert not of(events, "order_placed")
+    assert orders_of(db, user_id_of(db, conversation)) == []
+
+
+def test_genie_offers_once_to_save_and_saves_only_on_save_it(chat, eval_user, client):
+    me = eval_user(allergens=[])
+    _, events = chat(me, "I'm allergic to milk", ScriptedLLM({"text": "Got it."}))
+    conversation = of(events, "start")[0]["conversation_id"]
+    assert of(events, "save_offer") == [{"allergens": ["dairy"]}]
+    assert 'say "save it"' in said(events)
+    assert client.get("/api/me", headers=me).json()["allergens"] == []
+
+    # A bare "yes" may answer something else: it never saves.
+    _, events = chat(me, "yes", ScriptedLLM({"text": "Yes to what?"}), conversation)
+    assert not of(events, "profile_updated") and not of(events, "save_offer")  # offered once
+    assert client.get("/api/me", headers=me).json()["allergens"] == []
+
+    # "save it": code saves, and the model is not even called.
+    _, events = chat(me, "save it", ScriptedLLM(), conversation)
+    assert of(events, "profile_updated")[0]["allergens"] == ["dairy"]
+    assert client.get("/api/me", headers=me).json()["allergens"] == ["dairy"]
+    assert of(events, "done")[0]["llm_calls"] == 0
+
+
+def test_no_save_offer_while_a_preview_waits_for_its_yes(chat, eval_user):
+    """Otherwise the next "yes" could mean two things. The offer comes after the order."""
+    me = eval_user()
+    llm = ScriptedLLM(
+        {"tools": [("add_to_cart", {"dish_id": DOSA}), ("preview_order", {})]},
+        {"text": "Shall I place the order?"},
+    )
+    _, events = chat(me, "no peanuts. One mysore masala dosa please", llm)
+    assert of(events, "preview") and not of(events, "save_offer")
+    conversation = of(events, "start")[0]["conversation_id"]
+    preview = of(events, "preview")[0]
+    place = ScriptedLLM(
+        {"tools": [("place_order", {"confirmation_id": preview["confirmation_id"]})]},
+        {"text": "Placed."},
+    )
+    _, events = chat(me, "yes", place, conversation)
+    assert of(events, "order_placed") and of(events, "save_offer") == [{"allergens": ["peanut"]}]
+
+
+# --- C24: the profile is read fresh every turn, and a change is named ---
+
+
+def test_a_profile_change_between_turns_reaches_the_state_block(chat, eval_user, client):
+    """Earlier replies in the history used the old profile: the model must hear it changed."""
+    me = eval_user(diet="nonveg")
+    first = ScriptedLLM({"text": "Mutton Biryani [D1677] matches your non-veg diet."})
+    _, events = chat(me, "suggest something", first)
+    conversation = of(events, "start")[0]["conversation_id"]
+    assert of(events, "start")[0]["profile"]["diet"] == "nonveg"
+    assert "Profile for this turn: diet nonveg; allergies none" in state_of(first)
+    assert "profile changed" not in state_of(first)
+
+    # The user switches to veg on the profile page (or in another tab), then chats on.
+    changed = client.patch("/api/me", json={"diet": "veg", "allergens": ["dairy"]}, headers=me)
+    assert changed.status_code == 200
+    second = ScriptedLLM({"text": "Here are veg dishes."})
+    _, events = chat(me, "suggest something again", second, conversation)
+    assert of(events, "start")[0]["profile"]["diet"] == "veg"  # the page refreshes its header
+    state = state_of(second)
+    assert 'Profile for this turn: diet veg; allergies ["dairy"]' in state
+    assert (
+        'The profile changed since the last message: diet nonveg -> veg; allergies added: ["dairy"]'
+        in state
+    )  # noqa: E501
+    assert '"diet": "veg"' in second.seen[0][0]["content"]  # the system prompt, too
+
+    # Said once: the next turn has the same profile, so no notice.
+    third = ScriptedLLM({"text": "Sure."})
+    chat(me, "ok", third, conversation)
+    assert "profile changed" not in state_of(third)
+
+
+def test_a_profile_change_cancels_the_pending_preview(chat, eval_user, client):
+    me = eval_user(diet="nonveg")
+    conversation, _ = preview_in_turn_one(chat, me, CHICKEN)
+    client.patch("/api/me", json={"diet": "veg"}, headers=me)
+    llm = ScriptedLLM({"text": "Your diet changed, so that order is off."})
+    chat(me, "yes", llm, conversation)
+    state = state_of(llm)
+    assert "preview was cancelled" in state and "Preview: none pending." in state

@@ -18,8 +18,10 @@ _tool_cache: dict[str, list[dict[str, Any]]] = {}
 
 def compact(schema: Any) -> Any:
     """The same schema in fewer tokens, for the model. Pydantic writes every optional field as
-    anyOf [X, null] with default null, and adds a title to each; a field missing from "required"
-    already says it is optional. Descriptions, types and limits are kept."""
+    anyOf [X, null] with default null, and adds a title to each. anyOf [{"type": "string"}, null]
+    becomes "type": ["string", "null"]: null must stay allowed, because models send it for filters
+    they do not use, and Groq refuses a call that does not match the schema (C22). Descriptions,
+    types and limits are kept."""
     if isinstance(schema, list):
         return [compact(v) for v in schema]
     if not isinstance(schema, dict):
@@ -27,7 +29,9 @@ def compact(schema: Any) -> Any:
     options = schema.get("anyOf")
     if isinstance(options, list) and len(options) == 2 and {"type": "null"} in options:
         other = next(o for o in options if o != {"type": "null"})
-        schema = {k: v for k, v in schema.items() if k != "anyOf"} | other
+        if isinstance(other.get("type"), str):
+            other = other | {"type": [other["type"], "null"]}
+            schema = {k: v for k, v in schema.items() if k != "anyOf"} | other
     return {
         k: compact(v)
         for k, v in schema.items()
