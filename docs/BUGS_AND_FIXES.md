@@ -707,3 +707,43 @@ Runs `evals/results/20261223T085302Z.json` (the 40 sample intents) and
 - **Test:** `backend/tests/test_suggestions.py` checks every prompt against the catalog of its
   city (and that biryani in Bengaluru would fail). `suggestions.test.ts` checks the choice.
 - **Status:** Fixed.
+
+### C38. The second yes to an over-budget order started over
+- **Seen:** on the live site, sometimes. A ₹544 preview with a ₹500 budget got "yes", and code
+  asked the over-budget question. The user said "yes" again.
+  - Instead of `place_order`, the model called `add_to_cart` and `preview_order`.
+  - That replaced the pending preview, so the user had to confirm all over again.
+- **Cause:** the gate decided whether `place_order` *may* run, but the model still chose which
+  tool to call after a yes that fully confirmed the preview.
+- **Fix:** when the message is an explicit yes and the gate allows the call, code places the
+  order itself (`Genie._place_confirmed`). The model is not called.
+  - The call uses the pending preview's id and exactly the flags it needs
+    (`gate.confirmed_arguments`), and the gate passing that exact call is the condition
+    (`gate.ready_to_place`).
+  - The C29 chat limit is checked too. The trace (`tool_call` with `auto: true`,
+    `tool_result`) and the `order_placed` event are the same as before, so the tracking card
+    appears.
+  - **The reply is written in code from the result:** "Order placed: 1 x ... from ..., ₹343.
+    It should arrive in about 38 minutes."
+  - **On a failure** (expired preview, changed cart, closed restaurant, the chat limit), nothing
+    is retried. The preview is dropped, and the reply says why and offers a new preview.
+  - **`CONFIRMATION_USED` is not a failure:** the preview already made an order, for example
+    when an earlier call timed out but went through. Code tracks that order (`track_order` with
+    the `order_id` from the error details), sends its `order_placed` event for the tracking
+    card, and says "This order was already placed: ...". It never says "Nothing was ordered".
+  - A yes with anything else ("yes but make it two") still goes to the model. The offer to save
+    a chat allergy now also follows an order placed by code.
+- **Test:**
+  - The 6 new tests are `test_c38_*`:
+    - a yes;
+    - the over-budget second yes with a model that would call `add_to_cart`;
+    - a double yes placing one order;
+    - "yes but make it two";
+    - a changed cart explained and not retried;
+    - an order already placed by the same preview, shown with its tracking (without that
+      branch, this test fails).
+  - `test_ready_to_place_only_when_the_gate_passes_the_exact_call` is a unit test.
+  - With the code path off, 8 chat tests fail.
+  - Three tests that had the model call `place_order` after a plain yes now check what code
+    sends. The gate's refusals of a wrong id or extra flags stay covered in `test_genie_rules`.
+- **Status:** Fixed. Checked with the scripted model only, not yet on the live site.

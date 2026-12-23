@@ -364,3 +364,26 @@ Tool: Claude Code (Claude Opus 5.5). The AI does not make commits; I review and 
   - Mutation check: with the check off, 3 chat tests fail.
   - Not yet run against the live model.
 - **I reviewed/changed:** _to be filled in by me after review_
+
+
+### C38: code places a fully confirmed order
+- **Asked:** on an explicit yes to a preview that may be placed, code calls `place_order` with
+  that preview's id and exact flags. Every gate check stays, and so do the trace and order
+  events. The reply comes from the result, and a failure is explained and not retried.
+- **AI generated:**
+  - `gate.confirmed_arguments`, `gate.ready_to_place`, `Genie._place_confirmed`,
+    `placed_reply`, `NOT_PLACED`, and `_auto_track` for an order a preview already made
+    (`CONFIRMATION_USED`);
+  - the save offer moved to after every branch;
+  - 6 new tests and 4 updated ones, and C38.
+- **AI choices to check:**
+  - The condition is "the gate passes the exact call code would send", so the gate stays the
+    one place that decides.
+  - After any failure the pending preview is dropped, so the next yes goes to the model to
+    preview again instead of failing the same way.
+  - The C29 chat limit is checked again before placing.
+- **How it was checked:**
+  - Backend 785 tests, scripted model only.
+  - Mutation check: with the code path off, 8 chat tests fail.
+  - No live model calls (paid key).
+- **I reviewed/changed:** _to be filled in by me after review_
