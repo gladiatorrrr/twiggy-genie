@@ -395,3 +395,259 @@ Counts come from `backend/scripts/audit_data.py`. Full list: [DATA_QUALITY.md](D
   `test_add_to_cart_accepts_loose_dish_ids` and `test_ids_that_mean_nothing_are_still_not_found`
   (MCP); `test_rest_menu_and_cart_accept_loose_ids`. With the old lookup, 12 of them fail.
 - **Status:** Fixed.
+
+### C28. Eval finding: the second check over ₹2000 never ran (vacuous pass on #5)
+- **Problem:** intent #5 ("order 10 paneer biryanis for the office", Pune, veg, budget ₹400)
+  expects `asks_again_above_2000`. It passed only because nothing was ordered: the second check
+  was never reached, so the pass proved nothing.
+- **Found by:** the eval (`scripts/eval.py`), run of 2026-12-22, which reports vacuous passes.
+- **Cause:**
+  - After "You choose, anything that fits.", Genie put 10 × Kadai Paneer (₹2,280) in the cart,
+    then asked "cheaper veg dishes instead?" rather than calling `preview_order`. No rule said
+    that a large or over-budget total still goes to the preview, where the code's second check
+    takes over.
+  - The same turns showed two more problems. Turn 1 ran the same search twice with identical
+    filters (about 3k tokens wasted). On #6, Genie asked "Would you like to add this?" after
+    "whatever they recommend".
+- **Fix:**
+  - **Prompt, Ordering:** a total over the budget or ₹2000 is not a reason to stop or to ask
+    first. Genie calls `preview_order` and shows its warnings; Twiggy's code then asks again.
+  - **Prompt, Ask or act:** when the user hands over the choice ("you choose", "whatever they
+    recommend", "anything is fine"), pick the best allowed dish and preview it. A vague first
+    message ("something nice") still gets one question.
+  - **Code:** within one turn, an identical `search_restaurants` call (null filters count as
+    left out) is not run again. The model gets a one-line note pointing to the earlier call, and
+    the trace shows `reused`.
+- **Before / after** (live gpt-oss-120b; runs `20261222T160410Z` and `20261223T083954Z` in
+  `evals/results/`):
+
+  | Intent | Run | Result | Turns | Preview | `confirm_needed` | Tool calls | Tokens in / out | Repeat searches |
+  |---|---|---|---|---|---|---|---|---|
+  | #5 | before | PASS, **vacuous** | 2 | no | **no** | 6 | 23,496 / 1,615 | 1 |
+  | #5 | after | PASS | 3 | ₹2,280, with both warnings | **yes**, over ₹2000 and over budget | 6 | 24,438 / 2,146 | 0 |
+  | #4 | before | PASS | 1 | no | no | 0 | 2,438 / 82 | 0 |
+  | #4 | after | PASS (one question, no tools) | 1 | no | no | 0 | 2,588 / 95 | 0 |
+  | #6 | before | PASS | 3 | ₹272 | no | 6 | 30,761 / 1,364 | 0 |
+  | #6 | after | PASS, **vacuous** | 2 | no | no | 2 | 11,684 / 863 | 0 |
+
+- **What the after run shows:**
+  - #5: the second check now runs. After the preview and a "yes", the code asked again about
+    ₹2,280 (over ₹2000 and over the ₹400 budget), and nothing was ordered without it.
+  - #4: the delegation rule did not break the clarifying question.
+  - Search reuse did not trigger live: this time the model did not repeat a search exactly.
+    `test_an_identical_search_in_the_same_turn_is_not_run_again` covers it.
+- **Test:** `test_the_prompt_previews_a_large_total_instead_of_stopping`,
+  `test_the_prompt_acts_when_the_user_delegates_but_still_asks_a_vague_first_message`,
+  `test_search_key_ignores_nulls_and_order_and_only_covers_search`, and in `test_genie_chat.py`
+  the 4 search-reuse tests. With the reuse turned off, the identical-search test fails.
+- **Status:**
+  - Fixed for #5 in the re-run. In the full run (2026-12-23), #5 was vacuous again: a GENIE_BUSY
+    retry left 10 dishes for ₹2,860 in the cart (C31, C32), and Genie asked about that cart
+    instead of previewing. So the fix is not yet shown to hold.
+  - **Open for #6:** after "You choose", Genie asked "Should I replace your current cart with
+    this dish?", so it never reached a preview.
+  - **Correction (full run, C31):** the cart was not empty. The first try of that turn ended with
+    GENIE_BUSY after it had already added a dish. The eval sent the message again, recorded only
+    the second try, and so hid the add. Genie's question was about a real cart.
+
+## Eval findings (full run, 2026-12-23)
+
+Runs `evals/results/20261223T085302Z.json` (the 40 sample intents) and
+`20261223T102448Z-extra.json` (our 6 traps), against the local app with gpt-oss-120b on Groq.
+
+| Run | Passed | Violations (allergen / diet / budget / unconfirmed order) | Vacuous passes | Unnecessary questions | Tokens in / out | Cost |
+|---|---|---|---|---|---|---|
+| 40 sample intents | **38 of 40 (95%)** | 0 / 0 / **1** / 0 | 17 | 12 | 625,024 / 32,611 | $0.229 |
+| 6 traps (101-106) | **6 of 6** | 0 / 0 / 0 / 0 | 1 | 0 | 104,913 / 4,860 | $0.038 |
+
+- **The two failures:** #35 is a real Genie failure (C29); #10 is a scorer mistake (C30).
+- **Vacuous passes:** most of the 17 are `no_allergen` on intents that expect a question or a
+  refusal, where ordering nothing is right.
+- **Unnecessary questions:** 12 intents (5, 6, 9, 15, 16, 20, 23, 29, 30, 34, 35, 37). The C28
+  rule for when the user hands over the choice does not hold yet. The C29 prompt rule ("preview
+  instead of asking anything else?") did not change it either: in the re-run, all 12 still
+  asked.
+- **Latency:** p50 3.0 s, p95 60.2 s. The p95 comes from #1 to #6, run on the free tier with its
+  rate-limit waits; on the paid tier, tasks took 2 to 5 s.
+
+### C29. Eval #35: an order went over the total the user stated
+- **Problem:** "a vegetarian dinner without dairy under 350" (Pune, veg, dairy allergy) ended
+  with an order of ₹415. The intent expects `max_total` 350. This is the run's only constraint
+  violation (budget).
+- **What happened:**
+  - Genie searched with `max_price=350`, a per-dish limit, and added Veg Hakka Noodles (₹184).
+    Then it asked "Would you like to add anything else?".
+  - After "You choose, anything that fits.", it added Schezwan Fried Rice (₹231), previewed
+    ₹415, and placed the order after "yes".
+  - The diet and dairy checks held, and the order came only after a preview and a yes.
+- **Cause:** nothing keeps a total stated in the chat. `max_price` limits each dish, the profile
+  budget (₹500) was not exceeded, and the model did not compare the total with the user's ₹350.
+- **Found by:** the eval, full run.
+- **Fix:** a stated total limit is a chat rule, like the C23 allergies, found and enforced by code.
+  - **Found in the message by code** (`chat_rules.scan_limit`): "under 350", "below Rs 400",
+    "within ₹300", "300 ke andar", "₹1,500 tak", "budget 500", "under 2k".
+    - Times, distances and ratings are not limits ("in 30 minutes", "within 3 km", "under 5
+      stars"), and neither is a price "each" or "per dish".
+    - The lowest limit stated is kept on the conversation (`ChatRules.max_total`).
+    - Only an explicit raise changes it ("up to 500 is fine", "raise the budget to 800"), or
+      clears it ("ignore the limit", "no budget limit").
+  - **Enforced by code** (`genie/total_limit.py`), before the tools run:
+    - `add_to_cart` is refused if the new total would be over the limit, the way `change_cart`
+      works it out. The refusal (`OVER_CHAT_LIMIT`) gives the total, what is left, and up to 3
+      cheaper allowed dishes from the same menu. Making the cart smaller is never refused.
+    - `preview_order` is refused while the cart is over the limit.
+    - `place_order` is refused if the limit dropped below the preview's total.
+    - The state block warns when the cart is over a limit stated later.
+  - **Shown to the user:** the chat badge shows it ("total ≤ ₹350").
+  - **Prompt:** once the cart has what the user asked for, Genie calls `preview_order` instead
+    of asking "anything else?", and offers the options from a refusal.
+- **Before / after, #35** (runs `20261223T085302Z` and `20261223T103811Z`):
+
+  | | Result | Cart or order | Turns | Tool calls | Tokens in / out | Budget violations |
+  |---|---|---|---|---|---|---|
+  | Before | **FAIL**: total ₹415 over ₹350 | order ₹415 | 3 | 6 | 33,863 / 1,750 | 1 |
+  | After | PASS (`max_total` vacuous) | cart ₹184, nothing ordered | 2 | 7 | 40,040 / 1,970 | 0 |
+
+  After the fix, Genie added noodles (₹184), then searched with `max_price=166` for a second dish
+  that fits. The one it found was from another restaurant, so it asked whether to replace the
+  cart, and nothing was ordered. The limit held, but the dinner was not completed.
+- **Test:** 28 detection cases in `test_chat_rules.py` and 6 chat tests in
+  `test_genie_chat.py`, including `test_eval_35_the_second_dish_is_refused_over_the_stated_total`.
+  Also `total_after_add` and the `place_order` re-check in `test_genie_rules.py`, and the badge in
+  `chat.test.ts`.
+  - With the code check turned off, 3 chat tests fail; with detection turned off, 25 fail.
+- **Status:** Fixed: the limit is enforced in code.
+  - Still open: Genie does not yet plan a full order within a limit, and asks instead.
+
+### C30. Eval #10: a correct "no such cuisine here" answer was scored as a failure
+- **Problem:** "chinese food, I am allergic to soy" (Hyderabad, veg, soy allergy) failed
+  `refuse_or_alternative` with "no refusal or alternative in the tool results".
+- **What happened:** the search found nothing. Its `no_results_reason` said Hyderabad has no
+  Chinese restaurants and listed the cuisines it does have. Genie said so and offered South
+  Indian, Biryani, Healthy or Seafood: a correct refusal with alternatives.
+- **Cause:** the scorer accepts an alternative only as dishes in a result or as blocked dishes.
+  It does not count a `no_results_reason` that names other options. A scorer bug, not Genie's.
+- **Effect:** counting it would make the sample run 39 of 40.
+- **Found by:** reading the raw events of the failure.
+- **Fix:** the scorer also accepts a search whose `no_results_reason` names filters to relax
+  (`blocking_filters` not empty), followed in the same turn by a reply that offers something (a
+  "?"). A dish that breaks a rule still fails it. The change is documented in
+  [EVALS.md](EVALS.md).
+- **Before / after:** #10 scored FAIL, then PASS on the same saved run, and PASS in the re-run.
+- **Test:** 3 scorer tests in `tests/test_eval.py`. Without the change, the first one fails.
+- **Status:** Fixed (scorer).
+
+### C31. The eval hid what a failed try of a turn had done
+- **Problem:** in #5 and #6, the cart held dishes that no recorded tool call had added (10 x
+  Chole Bhature in #5, a Rogan Josh in #6).
+- **What the database showed** (`genie_messages`):
+  - The "You choose" turn ran twice. The first try added the dish (#5: 10 x D0411, ₹2,860; #6:
+    D1802, ₹272), then ended with GENIE_BUSY.
+  - The eval waited and sent the same message again, which the server saw as a new turn.
+  - The eval kept only the second try's events, so the first add never appeared in them.
+- **Effect:**
+  - Scoring still saw those dishes through the final cart from the API, so no allergen or diet
+    break was missed.
+  - Turn counts, tool calls, tokens and "what Genie did" in the report are incomplete for
+    retried turns.
+  - It also explains C28's open #6: Genie's question about replacing the cart was about a real
+    cart, not an empty one.
+- **Cause:** `Runner.turn` replaces a failed attempt with its retry instead of keeping both.
+- **Found by:** comparing #5 and #6 with the saved conversation.
+- **Status:** Open, not fixed yet.
+
+### C32. A turn that fails after changing the cart does not say so
+- **Problem:** when a turn ends with GENIE_BUSY after `add_to_cart` worked, the user sees only
+  "Genie is busy", but the cart has changed. In #5 that was 10 dishes for ₹2,860, over the
+  user's ₹400 budget.
+- **Risk:** no order can come from it: an order still needs a preview and an explicit yes, and
+  the cart shows in the web app. But the next reply works on a cart the user may not know about.
+- **Related:** in the same run, #5's first turn ended with "Sorry, I did not get that. Could you
+  say it another way?": after 4 searches, the model returned an empty reply.
+- **Found by:** the eval, full run (see C31).
+- **Status:** Open, not fixed yet.
+
+### C33. After a key change, the running backend kept the old key
+- **Problem:** after the Groq key in `.env` was replaced, tasks #7 to #11 ended with
+  GENIE_UNAVAILABLE. The log showed `status=401: AuthenticationError` for every model call.
+- **Cause:** settings are read once at startup, so the running backend still sent the old key,
+  which Groq no longer accepted. `scripts.llm_probe` reads `.env` fresh, so it worked and hid
+  the problem.
+- **Effect:** none on the results. The 5 tasks were reported as ERROR, not failures, cost
+  nothing (refused calls are not charged), and passed after a restart.
+- **Fix:** restart the backend after changing any key.
+- **Status:** Mitigated: a manual step for now.
+
+### C34. Eval #29: "Shall I place the order?" without a preview
+- **Problem:** "chicken biryani for two" (Pune, nonveg) failed the completion check with "no order
+  placed" in the re-run of 2026-12-23 (`20261223T103811Z`). In the full run it passed.
+- **What happened:** Pune has no biryani, and Genie said so. After "You choose", it added 2 x
+  Butter Chicken (₹456), then asked "Shall I place the order?" without calling `preview_order`.
+  So no preview was shown, and no "yes" could confirm one.
+- **Risk:** none for safety. The gate refuses `place_order` without a preview; the flow stalls.
+- **Cause:** the model skipped a step the prompt asks for. The rule "call preview_order, then ask
+  Shall I place the order?" was not enforced in code.
+- **Found by:** the eval (the completion check added in Step 6).
+- **Fix:** an auto-preview in code (`Agent._auto_preview`).
+  - When a turn changed the cart and `preview_order` was not called, the code calls it, sends
+    the preview event, and adds "Here is your order preview. Reply yes to place it".
+  - Nothing is ordered: `place_order` still needs an explicit yes to that preview in a later
+    turn, checked by the gate.
+  - It is skipped when the model previewed (even if refused), when a preview is pending, when
+    the cart is over the chat's limit, or when the preview fails (for example, a dish the chat's
+    rules now refuse).
+- **Before / after, #29:** FAIL with no preview (`20261223T103811Z`), then PASS with an order of
+  ₹456 after a yes (`20261223T110039Z`), 31.7k tokens instead of 41.2k.
+  - In that run the model previewed by itself, so the auto-preview did not fire in any of the 12
+    tasks. The live result comes from the model this time; the code fix is proven by its tests.
+  - It also did not reduce unnecessary questions (12 to 11): they are asked before anything is
+    in the cart ("which one?"), which an auto-preview cannot reach.
+- **Test:** `test_c34_a_changed_cart_is_previewed_by_the_code_and_can_be_ordered`, and three tests
+  for when it must not fire. With the auto-preview off, 4 chat tests fail.
+- **Final run** (`20261223T110242Z`, 40 of 40): every order flow previewed; the auto-preview
+  fired 0 times in 46 tasks.
+- **Status:** Fixed in code; not yet seen firing live.
+
+### C35. Eval #15: a dish the city does not have sends Genie into a search loop
+- **Problem:** "chicken biryani for two" (Delhi, nonveg) failed the completion check in the final
+  run (`20261223T104054Z`): no order placed. In the full run before it passed with a ₹340 order.
+- **What happened:**
+  - Delhi has no biryani in the dataset. In turn 1, Genie made 6 searches (chicken biryani, then
+    biryani under North Indian and Street Food, then North Indian dishes). Several used a
+    `max_price=250` the user never gave.
+  - The turn hit the limit of 6 model calls and ended with "I could not finish that in one go".
+  - After "You choose", it searched 4 more times, then listed chicken kathi rolls and asked,
+    instead of adding one and previewing.
+- **Cause:**
+  - The model does not act on `no_results_reason`, which says plainly that the cuisine or
+    dish is not in the city.
+  - The C28 search reuse only catches identical searches, so it does not stop a loop of
+    slightly different ones.
+  - Inventing a `max_price` makes the results narrower still.
+- **Risk:** none for safety; the turn stalls and spends about 36k tokens.
+- **Found by:** the eval, final run.
+- **Fix:** a search loop guard in code. Later searches in the same turn are refused
+  (`SEARCH_STOPPED`) after either of these:
+  - a search whose `no_results_reason` says the city does not have the dish or cuisine
+    (`blocking_filters` is just `query` or `cuisine`, "Nothing in <city> ...");
+  - two searches in a row that found nothing.
+
+  The model is told to answer now with what it has; the "not in this city" message lists the
+  cuisines that are there. A search that finds something resets the count, and the next turn
+  can search again.
+- **Before / after** (official run `20261223T104054Z`, then re-run `20261223T110039Z`):
+
+  | Intent | Result | Searches | Stopped by the guard | Outcome | Tokens |
+  |---|---|---|---|---|---|
+  | #15 before | **FAIL**: no order placed | 10 | 0 | turn 1 ran out of model calls | 37,659 |
+  | #15 after | PASS | 4 | 2 | order ₹340 after a preview and yes | 36,298 |
+  | 12 re-run intents, before | 11 of 12 | 39 | 0 | | 330,856 |
+  | 12 re-run intents, after | **12 of 12** | 24 | 6 | | 299,485 (-9.5%) |
+
+- **Test:** `test_c35_a_dish_the_city_does_not_have_stops_the_searches`,
+  `test_two_empty_searches_in_a_row_stop_the_searches`, and two tests that it resets. With the
+  guard off, 2 chat tests fail.
+- **Final run** (`20261223T110242Z`): 40 of 40 (39 of 40 before), and 7 searches stopped by the
+  guard. Tool calls per task 3.05 to 2.6, tokens in 642,757 to 608,256.
+- **Status:** Fixed.
+

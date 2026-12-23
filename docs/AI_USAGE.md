@@ -247,3 +247,97 @@ Tool: Claude Code (Claude Opus 5.5). The AI does not make commits; I review and 
   three intents met their expectations, and a menu turn explained a blocked dish from the
   trimmed list.
 - **I reviewed/changed:** _to be filled in by me after review_
+
+### Step 6: the eval script (M6)
+- **Asked:** run the intents end to end through Genie with a fixed reply policy (yes after a
+  preview or a second check; "You choose, anything that fits." once after an unexpected question;
+  at most 3 turns). Score each expect key from structured data, plus a completion check and
+  vacuous passes. Count violations; pace, retry and resume; add our own traps; unit-test the
+  scorer; verify on intents 1, 4, 5, 6 and 11.
+- **AI generated:** `backend/scripts/eval.py`, `evals/extra_intents.json` (ids 101 to 106),
+  `backend/tests/test_eval.py`, `docs/EVALS.md`, the README block and the verification run in
+  `evals/results/`.
+- **AI choices to check:**
+  - "Asks a question" means a "?" in the reply, and "claims restaurants are closed" means "closed"
+    in a reply when no result was closed. These are the only checks that read wording.
+  - `refuse_or_alternative` also passes when allowed dishes were offered, without a blocked
+    result.
+  - Errors from the AI service (busy, quota, outage, HTTP 429/5xx) are ERROR, not failures;
+    Genie's own errors fail the task.
+  - The extra traps' texts and expectations; #104 uses Hyderabad, because only Hyderabad,
+    Chennai and Mumbai have chicken biryani.
+- **How it was checked:** 41 scorer tests; breaking the yes check or the address check makes
+  them fail; then the live verification run (5 of 5 passed). The scorer's results were read
+  against the raw events for #5 and #6.
+- **I reviewed/changed:** _to be filled in by me after review_
+
+### Eval finding C28: preview large totals, act when the user delegates, reuse a repeated search
+- **Asked:** three fixes from the eval: a total over ₹2000 or over budget is not a reason to
+  stop; act and preview when the user delegates, while a vague first request still gets one
+  question; reuse an identical repeat search in the same turn. Re-run #4, #5 and #6 live and log
+  it with before/after numbers.
+- **AI generated:** two prompt rules, `search_key` and the reuse step in `agent.py`, 7 tests,
+  C28 in BUGS_AND_FIXES, the re-run and the EVALS and README updates.
+- **AI choices to check:**
+  - A reused search is not counted as a tool call, and gets no second `results` event (no
+    duplicate cards).
+  - Only `search_restaurants` is reused: the cart and orders change between calls.
+  - Null and empty filters count as left out; defaults such as `limit=5` given explicitly do not.
+- **How it was checked:** 700 backend tests; with the reuse turned off, the identical-search test
+  fails. Live: #5 now reaches `confirm_needed`, #4 still asks one question. #6 did not improve and
+  is logged as open.
+- **I reviewed/changed:** _to be filled in by me after review_
+
+
+### Eval fixes C29 and C30, and the official run
+- **Asked:**
+  - #35: a stated total limit as a chat rule found and enforced by code, with a refusal that
+    offers cheaper dishes, a re-check at preview, only an explicit raise changing it, the chat
+    badge, and a prompt rule to preview instead of asking "anything else?".
+  - #10: accept an explained `no_results_reason` with an offer, documented in EVALS.md.
+  - Re-run #10, #35 and the 12 intents with unnecessary questions; then a final run of all 40
+    and the traps.
+- **AI generated:** `chat_rules.scan_limit` and `ChatRules.max_total`, `genie/total_limit.py`,
+  `store.dish_facts`, the agent and prompt changes, the badge text, `explained_no_results` in
+  the scorer, tests, C29, C30, C34 and C35, and the EVALS and README results.
+- **AI choices to check:**
+  - "Under 350" is always a total, never a price per dish, unless "each" or "per dish" follows.
+    This is the stricter reading, like the C23 rule that over-blocking is the safe mistake.
+  - The limit is checked in Genie's code, not by the MCP server, so the MCP tools are unchanged.
+  - A number below ₹50 is never a limit, so "under 40" is ignored.
+  - In the scorer, "offers something" is a "?" in the reply.
+- **How it was checked:**
+  - Tests: backend 741, web 71, browser 10.
+  - Mutation checks: with the limit check off, 3 chat tests fail; with detection off, 25 fail;
+    without the scorer change, 1 fails.
+  - Live: #35 held the limit (cart ₹184, no ₹415 order). Official run 39 of 40 and 6 of 6, with
+    0 violations, for $0.28.
+- **What did not work:** the prompt rule against "anything else?" did not reduce unnecessary
+  questions (12 of 12 in the re-run, 12 in the official run).
+- **I reviewed/changed:** _to be filled in by me after review_
+
+
+### Eval fixes C34 and C35 in code, and the final run
+- **Asked:** two fixes in code rather than the prompt, then stop tuning.
+  - Auto-preview: when a turn changed the cart and `preview_order` was not called, the code
+    previews and sends the preview event. Nothing is ordered; the yes-gate is unchanged.
+  - Search loop guard: after a "not in this city" `no_results_reason`, or two empty searches in
+    a row, further searches in that turn are refused and the model is told to answer.
+  - Tests that fail without each fix; re-run #15, #29 and the 12 intents; a final full run.
+- **AI generated:** `Agent._auto_preview`, the search guard and its `Usage` counters, the
+  `_remember_preview` refactor, 8 new chat tests, updates to 5 existing tests, C34 and C35 in
+  BUGS_AND_FIXES, and the EVALS and README results.
+- **AI choices to check:**
+  - The auto-preview is skipped when the cart is over the chat's limit (C29), so the limit
+    refusal is not overridden by a preview.
+  - "Not in this city" is read from the structured `no_results_reason` (`blocking_filters` is
+    just query or cuisine), not from the model's text.
+  - The guard lasts for one turn only; the next message can search again.
+- **How it was checked:**
+  - Mutation checks: without the auto-preview, 4 chat tests fail; without the guard, 2 fail.
+  - Live re-run of 12 intents: 12 of 12 passed (11 of 12 before); #15 now orders ₹340 after 4
+    searches instead of failing after 10; tokens down 9.5%.
+- **What did not work:** the auto-preview never fired live in the re-run, because the model
+  previewed by itself, and unnecessary questions only fell from 12 to 11. They come before the
+  cart has anything in it.
+- **I reviewed/changed:** _to be filled in by me after review_

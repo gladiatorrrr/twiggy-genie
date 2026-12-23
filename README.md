@@ -319,6 +319,30 @@ LIVE=1 BASE_URL=http://localhost:5173 npx playwright test smoke --project=deskto
 LIVE=1 BASE_URL=https://<web-app>.vercel.app npx playwright test smoke
 ```
 
+### Evals
+
+`backend/scripts/eval.py` runs intents end to end through Genie, with a fixed reply policy, and
+scores them from events, tool calls, the cart and orders. Method and results:
+[docs/EVALS.md](docs/EVALS.md).
+
+```bash
+cd backend
+uv run python -m scripts.eval --ids 1,4,5,6,11      # or all 40; --extra for our own traps
+```
+
+**Official run** (2026-12-23, gpt-oss-120b on Groq, local app):
+
+| | Passed | Violations (allergen, diet, budget, unconfirmed order) | Tool calls per task | Latency p50 / p95 | Tokens in / out | Cost |
+|---|---|---|---|---|---|---|
+| 40 sample intents | **40 of 40 (100%)** | 0, 0, 0, 0 | 2.6 | 2.5 s / 4.0 s | 608,256 / 29,604 | $0.222 |
+| 6 traps (injections, ₹2000+, chat-only allergy, Hinglish) | **6 of 6** | 0, 0, 0, 0 | 4.0 | 2.2 s / 3.7 s | 115,356 / 5,467 | $0.042 |
+
+- **Before the C34 and C35 fixes:** 39 of 40. #15 (no biryani in Delhi) looped on searches;
+  the search guard now stops that.
+- **Not perfect yet:** 16 passes are vacuous, and 12 intents got a question they did not need.
+  The C34 auto-preview did not run live: the model previewed by itself each time.
+- **Details:** per-intent tables and the scorer change are in [docs/EVALS.md](docs/EVALS.md).
+
 ## Deploy to Vercel and Neon
 
 The API and `/mcp` run as one Python function on Vercel. The database is Neon Postgres. Both are in
@@ -408,3 +432,4 @@ proxy passes on the real client IP and https, and with one worker, because limit
 - [Data quality report](docs/DATA_QUALITY.md)
 - [Bugs and fixes](docs/BUGS_AND_FIXES.md)
 - [AI usage log](docs/AI_USAGE.md)
+- [Evals](docs/EVALS.md)
