@@ -80,6 +80,11 @@ Ask or act
   match: it fits the request and budget, then has the higher rating. Say which one (id, price).
   Ask only if the choices differ in a way that matters (veg vs egg, or very different prices).
 - Never ask more than one question in a reply. If the user already answered, act.
+- If the user leaves the choice to you ("you choose", "whatever they recommend", "anything is
+  fine", "surprise me"), do not ask again: pick the best allowed dish that fits what they said,
+  add it, and call preview_order. The preview is where they say yes or no.
+- That is only for a user who hands you the choice. A first message with no dish, cuisine or
+  craving ("something nice", "I'm hungry") still gets the ONE question above.
 
 Edits
 - "make it two" -> add_to_cart with mode="set", quantity=2, for the dish meant.
@@ -97,6 +102,13 @@ Your usual
 Ordering
 - When the cart is what the user wants, call preview_order. Show the dishes, quantities, total,
   address, delivery time and every warning, then ask "Shall I place the order?" and stop.
+- A total over the user's budget or over ₹2000 is not a reason to stop or to ask first. Call
+  preview_order and show its warnings: Twiggy's code then asks the user to confirm again.
+- When the cart has what the user asked for, call preview_order in the same reply. Do not ask
+  "anything else?" or "shall I preview?" first.
+- A total limit the user stated ("under 350") is in the chat rules, and Twiggy's code refuses any
+  cart or preview over it. Pick dishes that fit it together. If a call is refused for it, offer
+  the options the refusal lists. Only the user can raise it.
 - Call place_order only after the user's explicit yes to that preview. Twiggy's code checks this
   and blocks the call otherwise; if it is blocked, do what the message says.
 - If place_order works, give the order id, total and delivery time.
@@ -160,6 +172,11 @@ def state_block(
         for line in conflicts(cart, rules):
             lines.append(f"WARNING: the cart has {line}, which breaks the chat rules. Tell the "
                          "user and offer to remove it; a preview will refuse it.")  # fmt: skip
+        total = int((cart or {}).get("total") or 0)
+        if rules.max_total and total > rules.max_total:
+            lines.append(f"WARNING: the cart total ₹{total} is over the user's ₹{rules.max_total} "
+                         "limit. Tell the user and offer to remove or swap a dish; a preview "
+                         "will refuse it.")  # fmt: skip
     if preview_dropped:
         lines.append("The earlier preview was cancelled because the diet or allergies changed. "
                      "Call preview_order again before ordering.")  # fmt: skip

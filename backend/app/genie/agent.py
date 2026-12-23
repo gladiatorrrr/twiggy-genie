@@ -15,6 +15,7 @@ Decisions made by code, never by the model:
 """
 
 import asyncio
+import json
 import logging
 import time
 import uuid
@@ -26,7 +27,7 @@ from anyio import CancelScope, to_thread
 
 from app.config import settings
 from app.db import SessionLocal
-from app.genie import gate, shaping, store
+from app.genie import gate, shaping, store, total_limit
 from app.genie.chat_rules import CHECKED_TOOLS, ChatRules, is_save_yes
 from app.genie.llm import LLM, Completion, LLMUnavailable, TextDelta, parse_arguments
 from app.genie.mcp_client import MCPTools
@@ -100,6 +101,11 @@ class Usage:
     waited_seconds: float = 0
     trace_ids: int = 0  # pairs each tool_call event with its tool_result in the UI
     models: list[str] = field(default_factory=list)
+    searches: dict[str, str] = field(default_factory=dict)  # this turn's searches -> trace id
+    cart_changed: bool = False  # add_to_cart worked in this turn
+    previewed: bool = False  # preview_order was called in this turn, whatever came of it
+    empty_searches: int = 0  # searches in a row that found nothing
+    stop_searching: str | None = None  # why later searches in this turn are not run (C35)
 
     def add(self, completion: Completion) -> None:
         self.tokens_in += completion.tokens_in
@@ -110,6 +116,43 @@ class Usage:
         label = f"{completion.provider}:{completion.model}"
         if label not in self.models:
             self.models.append(label)
+
+
+AUTO_PREVIEW_TEXT = (
+    "\n\nHere is your order preview. Reply yes to place it, or tell me what to change."
+)
+NOT_HERE = (
+    "Not run: {message} Do not search again in this turn. Answer the user now: say it is not "
+    "available here and offer what is, from this message or earlier results."
+)
+NOTHING_TWICE = (
+    "Not run: the last two searches found nothing. Do not search again in this turn. Answer "
+    "the user now with what earlier results showed, or ask one question."
+)
+
+
+def not_available(data: dict[str, Any]) -> str | None:
+    """The search's own word that the dish or cuisine is not in this city ("Nothing in Delhi
+    matches this query..."), or None."""
+    reason = data.get("no_results_reason") or {}
+    message = str(reason.get("message") or "")
+    city_lacks_it = reason.get("blocking_filters") in (["query"], ["cuisine"])
+    if city_lacks_it and message.startswith("Nothing in"):
+        return message
+    return None
+
+
+def found_nothing(data: dict[str, Any]) -> bool:
+    return not data.get("restaurants")
+
+
+def search_key(name: str, arguments: dict[str, Any] | None) -> str | None:
+    """The same search_restaurants filters give the same key: null and empty values are the same
+    as leaving a filter out. Other tools are never reused: the cart and orders change."""
+    if name != "search_restaurants" or arguments is None:
+        return None
+    used = {k: v for k, v in arguments.items() if v not in (None, [], "")}
+    return json.dumps(used, sort_keys=True, ensure_ascii=False)
 
 
 async def db(function, *args):
@@ -163,7 +206,8 @@ class Genie:
         if not rules.is_empty():
             yield Event("chat_rules", {"allergens": rules.allergens,
                                        "other_allergens": rules.other_allergens,
-                                       "diet": rules.diet})  # fmt: skip
+                                       "diet": rules.diet,
+                                       "max_total": rules.max_total})  # fmt: skip
         to_save = [a for a in rules.offered
                    if a not in profile.allergens and a not in profile.other_allergens]  # fmt: skip
 
@@ -221,6 +265,10 @@ class Genie:
                     async for event in self._loop(
                         tools, messages, schemas, deadline, usage, said, turn, message,
                         lambda: pending, remember, cid, rules,
+                    ):  # fmt: skip
+                        yield event
+                    async for event in self._auto_preview(
+                        tools, usage, turn, cid, rules, lambda: pending, remember, said,
                     ):  # fmt: skip
                         yield event
                     # Offer once to save new chat allergies, unless a preview awaits its yes.
@@ -309,6 +357,49 @@ class Genie:
         said.append(stuck)
         yield Event("text", {"delta": stuck})
 
+    async def _remember_preview(self, data: dict[str, Any], turn: int, remember) -> Event:
+        preview = gate.from_preview_result(data, turn)
+        await remember(preview)
+        return Event("preview", {
+            "confirmation_id": preview.confirmation_id, "total": preview.total,
+            "items": preview.items, "restaurant": preview.restaurant,
+            "delivery_address": data.get("delivery_address"),
+            "eta_minutes": (data.get("cart") or {}).get("eta_minutes"),
+            "required_acknowledgements": preview.required_acks,
+            "warnings": (data.get("cart") or {}).get("warnings", []),
+            "expires_at": data.get("expires_at"),
+        })  # fmt: skip
+
+    async def _auto_preview(
+        self, tools: MCPTools, usage: Usage, turn: int, cid: uuid.UUID, rules: ChatRules,
+        current_pending, remember, said: list[str],
+    ) -> AsyncIterator[Event]:  # fmt: skip
+        """C34: the cart changed in this turn but Genie did not preview it, and asked instead
+        ("Shall I preview?", or even "Shall I place the order?" with no preview). The code
+        previews it, so the user sees the total and can say yes. Nothing is ordered: placing
+        still needs that explicit yes in a later turn, checked by the gate."""
+        if not usage.cart_changed or usage.previewed or current_pending() is not None:
+            return
+        arguments = rules.tool_arguments({})
+        if await total_limit.check("preview_order", arguments, rules, tools, None, db):
+            return  # over the chat's limit: the reply already has to deal with the cart
+        usage.trace_ids += 1
+        trace_id = f"{turn}.{usage.trace_ids}"
+        yield Event("tool_call", {"id": trace_id, "name": "preview_order", "args": arguments,
+                                  "auto": True})  # fmt: skip
+        usage.tool_calls += 1
+        is_error, data = await tools.call("preview_order", arguments)
+        summary = shaping.summary("preview_order", data, is_error)
+        await db(store.save_tool_call, cid, turn, "preview_order", arguments, summary)
+        yield Event("tool_result", {"id": trace_id, "name": "preview_order", "ok": not is_error,
+                                    "auto": True, "summary": summary,
+                                    "code": data.get("code") if is_error else None})  # fmt: skip
+        if is_error:  # an empty cart, or a dish the rules now refuse: nothing to show
+            return
+        yield await self._remember_preview(data, turn, remember)
+        said.append(AUTO_PREVIEW_TEXT)
+        yield Event("text", {"delta": AUTO_PREVIEW_TEXT})
+
     async def _tool(
         self, tools: MCPTools, call, usage: Usage, turn: int, message: str, current_pending,
         remember, cid: uuid.UUID, messages: list[dict[str, Any]], deadline: float,
@@ -324,12 +415,36 @@ class Genie:
         trace_id = f"{turn}.{usage.trace_ids}"
         yield Event("tool_call", {"id": trace_id, "name": call.name,
                                   "args": arguments or call.arguments})  # fmt: skip
+        same = search_key(call.name, arguments)
+        if same in usage.searches:
+            # The same search again in this turn: its result is already in the messages (eval #5).
+            earlier = usage.searches[same]
+            note = (
+                f"Not run again: this is the same search as call {earlier} in this turn, and its "
+                "result above still applies. Change the filters, or reply to the user."
+            )
+            await db(store.save_tool_call, cid, turn, call.name, arguments or {}, note)
+            answer(note)
+            reused = {"id": trace_id, "name": call.name, "ok": True, "reused": earlier,
+                      "summary": f"same as {earlier}"}  # fmt: skip
+            yield Event("tool_result", reused)
+            return
+        if call.name == "search_restaurants" and usage.stop_searching:
+            note = usage.stop_searching  # C35: no more searching in circles in this turn
+            await db(store.save_tool_call, cid, turn, call.name, arguments or {}, note)
+            answer(note)
+            yield Event("tool_result", {"id": trace_id, "name": call.name, "ok": False,
+                                        "blocked": True, "code": "SEARCH_STOPPED",
+                                        "summary": note})  # fmt: skip
+            return
         if usage.tool_calls >= settings.genie_max_tool_calls:
             answer("Not run: this turn's tool call limit is reached. Reply to the user now.")
             yield Event("tool_result", {"id": trace_id, "name": call.name, "ok": False,
                                         "summary": "limit reached"})  # fmt: skip
             return
         usage.tool_calls += 1
+        if call.name == "preview_order":
+            usage.previewed = True
         blocked = None
         if call.name not in TOOLS:
             blocked = f"Unknown tool {call.name!r}. Use one of: {', '.join(sorted(TOOLS))}."
@@ -337,11 +452,17 @@ class Genie:
             blocked = "The arguments were not a JSON object. Call the tool again with valid JSON."
         elif call.name == "place_order":
             blocked = gate.check_place_order(arguments, current_pending(), turn, message)
+        code = None
+        if not blocked and rules.max_total:  # the total the user stated in the chat (C29)
+            blocked = await total_limit.check(call.name, arguments, rules, tools,
+                                              current_pending(), db)  # fmt: skip
+            code = total_limit.CODE if blocked else None
         if blocked:
             await db(store.save_tool_call, cid, turn, call.name, arguments or {}, blocked)
             answer(blocked)
             yield Event("tool_result", {"id": trace_id, "name": call.name, "ok": False,
-                                        "blocked": True, "summary": blocked})  # fmt: skip
+                                        "blocked": True, "code": code,
+                                        "summary": blocked})  # fmt: skip
             return
 
         timeout = max(1.0, min(30.0, deadline - time.monotonic()))
@@ -353,6 +474,14 @@ class Genie:
             "code": data.get("code") if is_error else None,
         })  # fmt: skip
         answer(shaping.for_model(call.name, data, is_error))
+        if same is not None and not is_error:
+            usage.searches[same] = trace_id
+        if call.name == "search_restaurants" and not is_error:
+            usage.empty_searches = usage.empty_searches + 1 if found_nothing(data) else 0
+            if (message := not_available(data)) is not None:
+                usage.stop_searching = NOT_HERE.format(message=message)
+            elif usage.empty_searches >= 2:
+                usage.stop_searching = NOTHING_TWICE
         if not is_error and call.name in RESULT_TOOLS:
             # For the web app's cards: exactly the cleaned data the model was given, nothing more.
             yield Event("results", {"id": trace_id, "tool": call.name,
@@ -363,21 +492,13 @@ class Genie:
                 await remember(None)
             return
         if call.name in ("add_to_cart", "view_cart"):
-            if call.name == "add_to_cart" and current_pending() is not None:
-                await remember(None)  # the cart changed: that preview no longer applies
+            if call.name == "add_to_cart":
+                usage.cart_changed = True
+                if current_pending() is not None:
+                    await remember(None)  # the cart changed: that preview no longer applies
             yield Event("cart", shaping.shrink(data))
         elif call.name == "preview_order":
-            preview = gate.from_preview_result(data, turn)
-            await remember(preview)
-            yield Event("preview", {
-                "confirmation_id": preview.confirmation_id, "total": preview.total,
-                "items": preview.items, "restaurant": preview.restaurant,
-                "delivery_address": data.get("delivery_address"),
-                "eta_minutes": (data.get("cart") or {}).get("eta_minutes"),
-                "required_acknowledgements": preview.required_acks,
-                "warnings": (data.get("cart") or {}).get("warnings", []),
-                "expires_at": data.get("expires_at"),
-            })  # fmt: skip
+            yield await self._remember_preview(data, turn, remember)
         elif call.name == "place_order":
             await remember(None)
             yield Event("order_placed", {

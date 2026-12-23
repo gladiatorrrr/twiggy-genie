@@ -62,6 +62,8 @@ export interface ChatRules {
   allergens: string[];
   other_allergens: string[];
   diet: string | null;
+  /** The lowest order total the user stated in this chat ("under 350"); Genie's code enforces it. */
+  max_total?: number | null;
 }
 
 export type Block =
@@ -328,5 +330,6 @@ export function describeRules(rules: ChatRules | null): string {
   if (!rules) return "";
   const parts = [...rules.allergens, ...rules.other_allergens].map((a) => a.replace("_", " "));
   const text = parts.length ? `no ${parts.join(", ")}` : "";
-  return [text, rules.diet ? `${rules.diet} only` : ""].filter(Boolean).join(" · ");
+  const limit = rules.max_total ? `total ≤ ₹${rules.max_total}` : "";
+  return [text, rules.diet ? `${rules.diet} only` : "", limit].filter(Boolean).join(" · ");
 }

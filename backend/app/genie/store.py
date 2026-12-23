@@ -13,10 +13,11 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.core import ids
 from app.core.errors import AppError, ErrorCode
 from app.core.order_status import OrderStatus
 from app.genie.gate import PendingPreview
-from app.models import GenieConversation, GenieMessage, User
+from app.models import Dish, GenieConversation, GenieMessage, User
 from app.schemas.user import ProfileUpdate
 from app.services.orders import list_orders
 from app.services.users import update_profile
@@ -219,3 +220,12 @@ def save_allergies_to_profile(db: Session, user_id: uuid.UUID, allergies: list[s
     return update_profile(
         db, user, ProfileUpdate(allergens=list(dict.fromkeys(current + allergies)))
     )
+
+
+def dish_facts(db: Session, dish_id: str) -> dict[str, Any] | None:
+    """A dish's id, name, price and restaurant, for the chat's total limit. Catalog data only."""
+    dish = db.get(Dish, ids.dish_id(dish_id))
+    if dish is None:
+        return None
+    return {"id": dish.id, "name": dish.display_name, "price": dish.price,
+            "restaurant_id": dish.restaurant_id}  # fmt: skip

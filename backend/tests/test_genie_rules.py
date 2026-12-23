@@ -402,6 +402,33 @@ def test_the_prompt_offers_the_usual_but_never_orders_it():
     assert "Your usual" in RULES and "Never add or order it unless they ask" in RULES
 
 
+def test_the_prompt_previews_a_large_total_instead_of_stopping():
+    """Eval #5: 10 dishes for ₹2,280 went into the cart, then Genie asked instead of previewing,
+    so Twiggy's second check never ran."""
+    from app.genie.prompt import RULES
+
+    assert "over ₹2000 is not a reason to stop" in RULES
+    assert "Twiggy's code then asks the user to confirm again" in RULES
+
+
+def test_the_prompt_acts_when_the_user_delegates_but_still_asks_a_vague_first_message():
+    from app.genie.prompt import RULES
+
+    assert '"you choose", "whatever they recommend", "anything is' in RULES
+    assert "do not ask again: pick the best allowed dish" in RULES
+    assert '"something nice", "I\'m hungry") still gets the ONE question' in RULES
+
+
+def test_search_key_ignores_nulls_and_order_and_only_covers_search():
+    from app.genie.agent import search_key
+
+    a = search_key("search_restaurants", {"query": "dosa", "max_price": 300, "cuisine": None})
+    b = search_key("search_restaurants", {"max_price": 300, "query": "dosa", "extra_allergens": []})
+    assert a == b
+    assert a != search_key("search_restaurants", {"query": "dosa", "max_price": 250})
+    assert search_key("view_cart", {}) is None and search_key("search_restaurants", None) is None
+
+
 def test_state_block_lists_past_orders_and_marks_the_first_turn():
     from app.genie.prompt import state_block
 
@@ -645,3 +672,42 @@ def test_each_reason_has_its_own_error_event(reason, wait, code, words):
     assert event["retry_after"] == (wait if reason in ("quota", "busy") else None)
     if reason == "quota":
         assert "about 2 h" in event["message"]
+
+
+# --- The chat's total limit (C29) ---
+
+
+def limit_cart(*lines, restaurant="R059"):
+    items = [{"dish": {"id": i, "price": p}, "quantity": q} for i, p, q in lines]
+    return {"restaurant": {"id": restaurant}, "items": items}
+
+
+def test_total_after_add_works_it_out_like_the_cart_does():
+    from app.genie.total_limit import total_after_add
+
+    noodles = {"id": "D1466", "price": 184, "restaurant_id": "R059"}
+    rice = {"id": "D1472", "price": 231, "restaurant_id": "R059"}
+    cart = limit_cart(("D1466", 184, 1))
+    assert total_after_add(cart, rice, {}) == (184, 415, 1)
+    assert total_after_add(cart, noodles, {"quantity": 2}) == (184, 552, 3)
+    assert total_after_add(cart, noodles, {"quantity": 2, "mode": "set"}) == (184, 368, 2)
+    assert total_after_add(cart, noodles, {"quantity": 0, "mode": "set"}) is None  # removal
+    other = {"id": "D0001", "price": 343, "restaurant_id": "R001"}
+    assert total_after_add(cart, other, {}) is None  # the server refuses another restaurant
+    assert total_after_add(cart, other, {"replace_cart": True}) == (184, 343, 1)
+    assert total_after_add(limit_cart(), rice, {"quantity": 2}) == (0, 462, 2)
+
+
+def test_place_order_is_refused_if_the_limit_dropped_below_the_preview(portal):
+    from app.genie.chat_rules import ChatRules
+    from app.genie.total_limit import check
+
+    rules = ChatRules(max_total=300)
+    pending = PendingPreview(confirmation_id="c", total=415, required_acks=[], shown_turn=1)
+
+    async def run():
+        return await check("place_order", {"confirmation_id": "c"}, rules, None, pending, None)
+
+    assert "Not ordered" in portal.call(run)
+    rules.max_total = 500
+    assert portal.call(run) is None

@@ -12,6 +12,11 @@ Only clear statements count, so ordering a "paneer tikka" never becomes a dairy 
 Rules are only ever added. One is removed only when the user says plainly that it is wrong:
 "I'm not allergic to egg", "I can eat milk", "dairy is fine". Over-blocking is the safe mistake:
 "no paneer please" also avoids dairy for the rest of the chat, until the user says otherwise.
+
+A total limit works the same way (eval #35, C29): "under 350", "below Rs 400", "within 300",
+"300 ke andar", "budget 500". The lowest one stated is kept, and Genie's code refuses a cart or
+a preview over it. Only an explicit raise changes it: "up to 500 is fine", "ignore the limit".
+A limit "each" or "per dish" is a dish price, not a total, and is left to the model.
 """
 
 import re
@@ -200,6 +205,65 @@ def scan_message(message: str) -> tuple[Found, Found, Diet | None]:
     return added, removed, diet
 
 
+# --- A stated total limit ---
+
+LOWEST_LIMIT = 50  # below this, a number after "under" or "within" is not a price
+_AMOUNT = (
+    r"(?:rs\.?|inr|rupees)?\s*(\d{1,6}(?:\.\d+)?)(?![\d.])\s*(k\b)?"
+    r"\s*(?:rs\b|rupees\b|inr\b|/-)?"
+)
+# Not money: "under 30 minutes", "within 3 km", "under 5 stars". "each" makes it a dish price.
+_NOT_A_TOTAL = (
+    r"(?!\s*(?:min|mins|minute|minutes|hr|hrs|hour|hours|km|kms|star|stars|rating|"
+    r"people|persons|log|items|dishes|plates|pcs|pieces|%|each|per\b|a plate|apiece))"
+)
+LIMIT_BEFORE = re.compile(
+    r"\b(?:under|below|less than|lower than|within|max|maximum|at most|not more than|"
+    r"no more than|up to|upto|budget|budget of|budget is|my budget is|keep it under|"
+    r"spend at most|not over|not above)\s+" + _AMOUNT + _NOT_A_TOTAL
+)
+LIMIT_AFTER = re.compile(
+    r"\b" + _AMOUNT + r"\s*(?:ke andar|ke andr|ke under|ke niche|ke neeche|tak|se kam|"
+    r"ka budget|budget)\b"
+)
+RAISE_TO = [
+    re.compile(r"\b(?:up to|upto|till|until)?\s*" + _AMOUNT +
+               r"\s*(?:is|are|would be|will be)?\s*(?:fine|ok|okay|alright|good|chalega)\b"),
+    re.compile(r"\b(?:raise|increase|change|make|set|move)\s+(?:the\s+|my\s+)?"
+               r"(?:limit|budget|total)\s+(?:to\s+)?" + _AMOUNT),
+    re.compile(r"\b(?:new|my new)\s+(?:limit|budget)\s+(?:is\s+)?" + _AMOUNT),
+]  # fmt: skip
+CLEAR_LIMIT = re.compile(
+    r"\b(?:ignore|remove|forget|drop|cancel|no)\s+(?:the\s+|my\s+|any\s+)?(?:price\s+|budget\s+)?"
+    r"(?:limit|budget)\b|\b(?:budget|price|limit)\s+(?:does not|doesnt|dont) matter\b"
+)
+
+
+def _rupees(match: re.Match) -> int | None:
+    value = float(match.group(1)) * (1000 if match.group(2) else 1)
+    return int(value) if value >= LOWEST_LIMIT else None
+
+
+def _clean_money(message: str) -> str:
+    text = message.lower().replace("\u20b9", " rs ").replace("'", "").replace("\u2019", "")
+    return re.sub(r"(?<=\d),(?=\d{3}\b)", "", text)  # "1,200" -> "1200"
+
+
+def scan_limit(message: str) -> tuple[str, int | None] | None:
+    """("limit", N) for a stated total limit, ("raise", N or None) for an explicit raise or
+    "ignore the limit", or None when the message says nothing about a total."""
+    text = _clean_money(message)
+    if CLEAR_LIMIT.search(text):
+        return ("raise", None)
+    for pattern in RAISE_TO:
+        for match in pattern.finditer(text):
+            if (amount := _rupees(match)) is not None:
+                return ("raise", amount)
+    found = [a for p in (LIMIT_BEFORE, LIMIT_AFTER) for m in p.finditer(text)
+             if (a := _rupees(m)) is not None]  # fmt: skip
+    return ("limit", min(found)) if found else None
+
+
 @dataclass
 class ChatRules:
     """Stored on the conversation as JSON."""
@@ -208,6 +272,7 @@ class ChatRules:
     other_allergens: list[str] = field(default_factory=list)
     diet: str | None = None
     offered: list[str] = field(default_factory=list)  # already offered for saving to the profile
+    max_total: int | None = None  # the lowest order total the user stated, in rupees
 
     @classmethod
     def from_json(cls, data: dict[str, Any] | None) -> "ChatRules":
@@ -215,15 +280,19 @@ class ChatRules:
 
     def to_json(self) -> dict[str, Any]:
         return {"allergens": self.allergens, "other_allergens": self.other_allergens,
-                "diet": self.diet, "offered": self.offered}  # fmt: skip
+                "diet": self.diet, "offered": self.offered,
+                "max_total": self.max_total}  # fmt: skip
 
     def is_empty(self) -> bool:
-        return not (self.allergens or self.other_allergens or self.diet)
+        return not (self.allergens or self.other_allergens or self.diet or self.max_total)
+
+    def has_dish_rules(self) -> bool:
+        return bool(self.allergens or self.other_allergens or self.diet)
 
     def update(self, message: str) -> bool:
         """Read one user message. Returns True if the rules changed."""
         added, removed, diet = scan_message(message)
-        before = (list(self.allergens), list(self.other_allergens), self.diet)
+        before = (list(self.allergens), list(self.other_allergens), self.diet, self.max_total)
         allergens = (set(self.allergens) | {a.value for a in added.allergens}) - {
             a.value for a in removed.allergens - added.allergens
         }
@@ -234,15 +303,21 @@ class ChatRules:
             self.diet = stricter(Diet(self.diet) if self.diet else Diet.NONVEG, diet).value
             if self.diet == Diet.NONVEG:
                 self.diet = None  # "nonveg" adds nothing: it can never loosen a profile
-        return before != (self.allergens, self.other_allergens, self.diet)
+        limit = scan_limit(message)
+        if limit and limit[0] == "limit":  # the lowest stated limit wins
+            self.max_total = limit[1] if self.max_total is None else min(self.max_total, limit[1])
+        elif limit:  # only an explicit raise, or "ignore the limit", moves it up
+            self.max_total = limit[1]
+        return before != (self.allergens, self.other_allergens, self.diet, self.max_total)
 
     def extra(self) -> Extra | None:
         return Extra.parse(self.allergens + self.other_allergens, self.diet)
 
     def tool_arguments(self, arguments: dict[str, Any]) -> dict[str, Any]:
         """The model's arguments with the chat's rules added. What the model sent is kept too:
-        it can only add checks, never remove one."""
-        if self.is_empty():
+        it can only add checks, never remove one. The total limit is checked by Genie's code
+        (total_limit.py), not passed to the tools."""
+        if not self.has_dish_rules():
             return arguments
         merged = dict(arguments)
         sent = merged.get("extra_allergens")
@@ -270,6 +345,8 @@ class ChatRules:
             parts.append(f"allergies {', '.join(self.allergens + self.other_allergens)}")
         if self.diet:
             parts.append(f"{self.diet} diet")
+        if self.max_total:
+            parts.append(f"order total at most ₹{self.max_total}")
         return "; ".join(parts)
 
 

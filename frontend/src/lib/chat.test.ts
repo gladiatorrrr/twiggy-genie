@@ -177,6 +177,13 @@ describe("chat rules", () => {
     expect(state.chatRules).toBeNull();
     expect(describeRules(null)).toBe("");
   });
+
+  it("shows a total limit stated in the chat in the badge", () => {
+    const state = run(send("dinner under 350"), ev("chat_rules", { allergens: ["dairy"], other_allergens: [], diet: "veg", max_total: 350 }));
+    expect(describeRules(state.chatRules)).toBe("no dairy · veg only · total ≤ ₹350");
+    expect(describeRules({ allergens: [], other_allergens: [], diet: null, max_total: 300 })).toBe("total ≤ ₹300");
+    expect(describeRules({ allergens: [], other_allergens: [], diet: null, max_total: null })).toBe("");
+  });
 });
 
 describe("profile used by a turn (C24)", () => {

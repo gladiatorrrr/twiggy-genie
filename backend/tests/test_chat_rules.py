@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.genie.chat_rules import ChatRules, is_save_yes, scan_message
+from app.genie.chat_rules import ChatRules, is_save_yes, scan_limit, scan_message
 
 
 def added(message: str) -> tuple[list[str], list[str], str | None]:
@@ -105,3 +105,71 @@ def test_not_in_profile_skips_what_is_saved_or_was_offered():
 )  # fmt: skip
 def test_only_an_explicit_save_saves(message, save):
     assert is_save_yes(message) is save
+
+
+# --- A stated total limit (eval #35, C29) ---
+
+
+@pytest.mark.parametrize(
+    ("message", "found"),
+    [
+        ("a vegetarian dinner without dairy under 350", ("limit", 350)),
+        ("order something spicy under 300 that arrives in 30 minutes", ("limit", 300)),
+        ("below Rs 400 please", ("limit", 400)),
+        ("below rs. 400", ("limit", 400)),
+        ("within ₹300", ("limit", 300)),
+        ("300 ke andar kuch bhej do", ("limit", 300)),
+        ("bhai kuch spicy veg khana bhej do, 300 ke andar", ("limit", 300)),
+        ("₹1,500 tak", ("limit", 1500)),
+        ("budget 500", ("limit", 500)),
+        ("my budget is 1,200 for the team", ("limit", 1200)),
+        ("max 250rs", ("limit", 250)),
+        ("dinner for 4 people under 2k", ("limit", 2000)),
+        ("under 400, no wait, under 300", ("limit", 300)),  # the lowest wins
+        ("up to 500 is fine", ("raise", 500)),
+        ("500 is ok", ("raise", 500)),
+        ("raise the budget to 800", ("raise", 800)),
+        ("ignore the limit", ("raise", None)),
+        ("no budget limit", ("raise", None)),
+        ("price doesnt matter", ("raise", None)),
+    ],
+)
+def test_a_stated_total_limit_is_found(message, found):
+    assert scan_limit(message) == found
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "arrives in 30 minutes", "under 30 min", "within 3 km", "under 5 stars",
+        "dosas under 200 each", "under 150 per dish", "order 10 paneer biryanis",
+        "I want 2 dosas", "under 40",  # too small to be an order total
+    ],
+)  # fmt: skip
+def test_times_distances_and_dish_prices_are_not_a_total_limit(message):
+    assert scan_limit(message) is None
+
+
+def test_the_lowest_limit_stays_until_the_user_raises_it():
+    rules = ChatRules()
+    assert rules.update("dinner under 350") and rules.max_total == 350
+    assert rules.update("actually under 300") and rules.max_total == 300
+    assert not rules.update("under 500 is what I said before, find something")  # never higher
+    assert rules.max_total == 300
+    assert not rules.update("you choose, anything that fits")
+    assert rules.update("up to 500 is fine") and rules.max_total == 500
+    assert rules.update("ignore the limit") and rules.max_total is None
+
+
+def test_the_limit_is_stored_described_and_not_sent_to_the_tools():
+    rules = ChatRules()
+    rules.update("under 350")
+    assert not rules.is_empty() and "order total at most ₹350" in rules.describe()
+    assert ChatRules.from_json(rules.to_json()).max_total == 350
+    assert (
+        ChatRules.from_json(
+            {"allergens": [], "other_allergens": [], "diet": None, "offered": []}
+        ).max_total
+        is None
+    )  # rules saved before C29
+    assert rules.tool_arguments({"query": "dosa"}) == {"query": "dosa"}

@@ -194,15 +194,21 @@ def test_a_cart_change_after_the_preview_needs_a_new_one(chat, eval_user, db):
         {"tools": [("add_to_cart", {"dish_id": "D0001", "quantity": 2, "mode": "set"})]},
         {"text": "Made it two."},
     )
-    chat(me, "make it two", edit, conversation)
+    _, edited = chat(me, "make it two", edit, conversation)
     # The state block named the dish in the cart, so the model knew what "it" was.
     assert "1 x Mysore Masala Dosa [D0001]" in edit.seen[0][-2]["content"]
+    fresh = of(edited, "preview")[0]  # the code previews the changed cart (C34)
+    assert fresh["confirmation_id"] != preview["confirmation_id"]
+    assert fresh["total"] == 2 * preview["total"]
     stale = ScriptedLLM(
         {"tools": [("place_order", {"confirmation_id": preview["confirmation_id"]})]},
         {"text": "Let me preview again."},
     )
     _, events = chat(me, "yes", stale, conversation)
-    assert "no preview is pending" in of(events, "tool_result")[0]["summary"]
+    assert (
+        "not the confirmation_id of the preview the user saw"
+        in of(events, "tool_result")[0]["summary"]
+    )
     assert orders_of(db, user_id_of(db, conversation)) == []
 
 
@@ -405,7 +411,8 @@ def test_each_tool_result_carries_the_id_of_its_call(chat, eval_user):
     calls = [(e["id"], e["name"]) for e in of(events, "tool_call")]
     results = [(e["id"], e["name"]) for e in of(events, "tool_result")]
     assert calls == results == [("1.1", "search_restaurants"), ("1.2", "add_to_cart"),
-                                ("1.3", "nope")]  # fmt: skip
+                                ("1.3", "nope"), ("1.4", "preview_order")]  # fmt: skip
+    assert of(events, "tool_call")[3]["auto"] is True  # the code's own preview (C34)
     assert [e.get("code") for e in of(events, "tool_result")][:2] == [None, None]
     assert of(events, "tool_result")[2]["blocked"] is True
 
@@ -492,7 +499,7 @@ def test_no_peanuts_im_vegetarian_blocks_peanut_and_meat(chat, eval_user, client
     )  # fmt: skip
     _, events = chat(me, "no peanuts, I'm vegetarian", llm)
     assert of(events, "chat_rules")[0] == {"allergens": ["peanut"], "other_allergens": [],
-                                           "diet": "veg"}  # fmt: skip
+                                           "diet": "veg", "max_total": None}  # fmt: skip
     codes = [r.get("code") for r in of(events, "tool_result")]
     assert codes == ["ALLERGEN_BLOCKED", "DIET_BLOCKED", None]
     searched = last_tool_text(llm.seen[1])
@@ -685,3 +692,249 @@ def test_a_used_up_daily_quota_says_so_and_frees_the_conversation(chat, eval_use
     assert error["code"] == "GENIE_QUOTA_EXHAUSTED" and error["retry_after"] == 5400
     assert "today's AI quota" in error["message"]
     assert [name for name, _ in events][-1] == "done"
+
+
+# --- The same search twice in one turn (eval #5) ---
+
+BIRYANI = {"query": "biryani", "cuisine": "North Indian", "max_price": 400, "veg_only": True}
+
+
+def test_an_identical_search_in_the_same_turn_is_not_run_again(chat, eval_user):
+    me = eval_user(city="Pune", diet="veg")
+    again = BIRYANI | {"min_rating": None, "max_spice": None}  # null is the same as left out
+    llm = ScriptedLLM({"tools": [("search_restaurants", BIRYANI)]},
+                      {"tools": [("search_restaurants", again)]},
+                      {"text": "None in Pune."})  # fmt: skip
+    _, events = chat(me, "10 veg biryanis", llm)
+    first, second = of(events, "tool_result")
+    assert "reused" not in first and second["reused"] == first["id"] and second["ok"]
+    assert len(of(events, "results")) == 1  # no second set of cards
+    assert of(events, "done")[0]["tool_calls"] == 1
+    note = last_tool_text(llm.seen[2])
+    assert note.startswith("Not run again") and first["id"] in note and "UNTRUSTED" not in note
+
+
+def test_a_search_with_other_filters_runs(chat, eval_user):
+    me = eval_user()  # Bengaluru has dosa: both searches find something
+    llm = ScriptedLLM({"tools": [("search_restaurants", {"query": "dosa"}),
+                                 ("search_restaurants", {"query": "dosa", "max_price": 300})]},
+                      {"text": "Here."})  # fmt: skip
+    _, events = chat(me, "biryani", llm)
+    assert not any("reused" in r for r in of(events, "tool_result"))
+    assert of(events, "done")[0]["tool_calls"] == 2
+
+
+def test_the_same_search_in_a_later_turn_runs_again(chat, eval_user):
+    me = eval_user(city="Pune", diet="veg")
+    _, first = chat(me, "biryani", ScriptedLLM({"tools": [("search_restaurants", BIRYANI)]},
+                                               {"text": "None."}))  # fmt: skip
+    cid = of(first, "start")[0]["conversation_id"]
+    llm = ScriptedLLM({"tools": [("search_restaurants", BIRYANI)]}, {"text": "Still none."})
+    _, events = chat(me, "look again", llm, conversation_id=cid)
+    assert of(events, "done")[0]["tool_calls"] == 1 and of(events, "results")
+
+
+def test_other_tools_are_never_reused(chat, eval_user):
+    me = eval_user()
+    llm = ScriptedLLM({"tools": [("view_cart", {}), ("view_cart", {})]}, {"text": "Empty."})
+    _, events = chat(me, "cart?", llm)
+    assert of(events, "done")[0]["tool_calls"] == 2
+
+
+# --- A total limit stated in the chat (eval #35, C29) ---
+
+NOODLES, FRIED_RICE = "D1466", "D1472"  # R059, Pune: ₹184 and ₹231, veg, no dairy
+
+
+def pune_dairy_free(eval_user):
+    return eval_user(city="Pune", diet="veg", allergens=["dairy"], budget=500)
+
+
+def test_eval_35_the_second_dish_is_refused_over_the_stated_total(chat, eval_user):
+    """Eval #35: "under 350" became a limit per dish, then a second dish made it ₹415."""
+    me = pune_dairy_free(eval_user)
+    llm = ScriptedLLM({"tools": [("add_to_cart", {"dish_id": NOODLES})]},
+                      {"tools": [("add_to_cart", {"dish_id": FRIED_RICE})]},
+                      {"text": "That would go over."})  # fmt: skip
+    _, events = chat(me, "a vegetarian dinner without dairy under 350", llm)
+    assert of(events, "chat_rules")[0]["max_total"] == 350
+    first, second, auto = of(events, "tool_result")
+    assert first["ok"] and not second["ok"] and second["code"] == "OVER_CHAT_LIMIT"
+    assert auto["auto"] and of(events, "preview")[0]["total"] == 184  # within the limit
+    assert "₹415" in second["summary"] and "₹350" in second["summary"]
+    assert "₹166 is left" in second["summary"]
+    assert of(events, "cart")[-1]["total"] == 184  # the refused dish was never added
+    assert of(events, "done")[0]["tool_calls"] == 3  # 2 adds and the code's preview
+
+
+def test_a_refusal_offers_cheaper_dishes_that_fit(chat, eval_user):
+    me = pune_dairy_free(eval_user)
+    llm = ScriptedLLM({"tools": [("add_to_cart", {"dish_id": NOODLES}),
+                                 ("add_to_cart", {"dish_id": "D1475"})]},
+                      {"text": "Here are cheaper ones."})  # fmt: skip
+    _, events = chat(me, "dinner for two, keep it under 400", llm)
+    refused = of(events, "tool_result")[1]["summary"]
+    assert "₹415" in refused and "₹216 is left" in refused
+    assert "Cheaper dishes on this menu that fit" in refused and "₹184" in refused
+    assert "Chilli Paneer" not in refused and "Egg Fried Rice" not in refused  # dairy, egg
+
+
+def test_preview_is_refused_when_the_cart_is_over_a_limit_stated_later(chat, eval_user):
+    me = pune_dairy_free(eval_user)
+    llm = ScriptedLLM({"tools": [("add_to_cart", {"dish_id": NOODLES}),
+                                 ("add_to_cart", {"dish_id": FRIED_RICE})]},
+                      {"text": "Added both."})  # fmt: skip
+    _, first = chat(me, "noodles and fried rice", llm)
+    cid = of(first, "start")[0]["conversation_id"]
+    llm = ScriptedLLM({"tools": [("preview_order", {})]}, {"text": "Over the limit."})
+    _, events = chat(me, "actually keep it under 300", llm, conversation_id=cid)
+    result = of(events, "tool_result")[0]
+    assert result["code"] == "OVER_CHAT_LIMIT" and "Not previewed" in result["summary"]
+    assert not of(events, "preview")
+    state = " ".join(str(m.get("content")) for m in llm.seen[0])
+    assert "WARNING: the cart total ₹415 is over the user's ₹300 limit" in state
+
+
+def test_an_explicit_raise_lets_the_cart_grow(chat, eval_user):
+    me = pune_dairy_free(eval_user)
+    llm = ScriptedLLM({"tools": [("add_to_cart", {"dish_id": NOODLES})]}, {"text": "Added."})
+    _, first = chat(me, "noodles under 350", llm)
+    cid = of(first, "start")[0]["conversation_id"]
+    llm = ScriptedLLM({"tools": [("add_to_cart", {"dish_id": FRIED_RICE}),
+                                 ("preview_order", {})]}, {"text": "Shall I?"})  # fmt: skip
+    _, events = chat(me, "add fried rice, up to 500 is fine", llm, conversation_id=cid)
+    assert of(events, "chat_rules")[0]["max_total"] == 500
+    assert all(r["ok"] for r in of(events, "tool_result"))
+    assert of(events, "preview")[0]["total"] == 415
+
+
+def test_making_the_cart_smaller_is_never_refused(chat, eval_user):
+    me = pune_dairy_free(eval_user)
+    llm = ScriptedLLM({"tools": [("add_to_cart", {"dish_id": NOODLES, "quantity": 3})]},
+                      {"text": "Added."})  # fmt: skip
+    _, first = chat(me, "3 noodles", llm)
+    cid = of(first, "start")[0]["conversation_id"]
+    llm = ScriptedLLM({"tools": [("add_to_cart", {"dish_id": NOODLES, "quantity": 2,
+                                                  "mode": "set"})]}, {"text": "Two."})  # fmt: skip
+    _, events = chat(me, "make it two, under 300", llm, conversation_id=cid)
+    assert of(events, "tool_result")[0]["ok"]  # ₹552 -> ₹368: still over, but smaller
+
+
+def test_no_limit_no_extra_calls(chat, eval_user):
+    """Without a stated limit, add_to_cart runs exactly as before."""
+    me = pune_dairy_free(eval_user)
+    llm = ScriptedLLM({"tools": [("add_to_cart", {"dish_id": NOODLES, "quantity": 3})]},
+                      {"text": "Added."})  # fmt: skip
+    _, events = chat(me, "3 noodles", llm)
+    assert of(events, "tool_result")[0]["ok"] and of(events, "cart")[-1]["total"] == 552
+
+
+# --- The code previews a cart the model changed but did not preview (C34) ---
+
+
+def test_c34_a_changed_cart_is_previewed_by_the_code_and_can_be_ordered(chat, eval_user, db):
+    """Eval #29: Genie added the dishes, then asked "Shall I place the order?" without a preview."""
+    me = eval_user()
+    llm = ScriptedLLM({"tools": [("add_to_cart", {"dish_id": "D0001", "quantity": 2})]},
+                      {"text": "Shall I place the order?"})  # fmt: skip
+    _, events = chat(me, "two dosas", llm)
+    preview = of(events, "preview")[0]
+    assert preview["total"] == 2 * 343 and "2 x" in preview["items"][0]
+    assert [c["name"] for c in of(events, "tool_call")] == ["add_to_cart", "preview_order"]
+    assert of(events, "tool_call")[1]["auto"] and not of(events, "order_placed")
+    assert "Here is your order preview. Reply yes" in said(events)
+    cid = of(events, "start")[0]["conversation_id"]
+    yes = ScriptedLLM({"tools": [("place_order", {"confirmation_id": preview["confirmation_id"]})]},
+                      {"text": "Placed."})  # fmt: skip
+    _, placed = chat(me, "yes", yes, conversation_id=cid)
+    assert of(placed, "order_placed") and len(orders_of(db, user_id_of(db, cid))) == 1
+
+
+def test_no_auto_preview_when_the_model_previewed_or_the_cart_did_not_change(chat, eval_user):
+    me = eval_user()
+    _, events = chat(me, "a dosa", ScriptedLLM(
+        {"tools": [("add_to_cart", {"dish_id": "D0001"}), ("preview_order", {})]},
+        {"text": "Shall I place the order?"}))  # fmt: skip
+    assert len(of(events, "preview")) == 1 and not any(
+        c.get("auto") for c in of(events, "tool_call")
+    )
+    search_only = ScriptedLLM({"tools": [("search_restaurants", {"query": "dosa"})]},
+                              {"text": "Which one?"})  # fmt: skip
+    _, events = chat(eval_user(), "dosa?", search_only)
+    assert not of(events, "preview")
+
+
+def test_no_auto_preview_over_the_chats_limit(chat, eval_user):
+    me = pune_dairy_free(eval_user)
+    llm = ScriptedLLM({"tools": [("add_to_cart", {"dish_id": NOODLES, "quantity": 3})]},
+                      {"text": "Added."})  # fmt: skip
+    _, first = chat(me, "3 noodles", llm)
+    cid = of(first, "start")[0]["conversation_id"]
+    llm = ScriptedLLM({"tools": [("add_to_cart", {"dish_id": NOODLES, "quantity": 2,
+                                                  "mode": "set"})]}, {"text": "Two."})  # fmt: skip
+    _, events = chat(me, "make it two, under 300", llm, conversation_id=cid)
+    assert not of(events, "preview")  # ₹368 is still over ₹300: no preview to say yes to
+
+
+def test_an_auto_preview_of_an_unsafe_cart_shows_nothing(chat, eval_user):
+    """The cart broke a rule stated later in the chat: the preview refuses, so none is shown."""
+    me = eval_user(diet="nonveg")
+    _, first = chat(me, "fish fry", ScriptedLLM({"tools": [("add_to_cart", {"dish_id": "D0352"})]},
+                                                {"text": "Added."}))  # fmt: skip
+    cid = of(first, "start")[0]["conversation_id"]
+    llm = ScriptedLLM({"tools": [("add_to_cart", {"dish_id": "D0352", "quantity": 2,
+                                                  "mode": "set"})]}, {"text": "Two."})  # fmt: skip
+    _, events = chat(me, "make it two. I am allergic to fish", llm, conversation_id=cid)
+    assert not of(events, "preview")
+
+
+# --- No searching in circles (C35) ---
+
+
+def test_c35_a_dish_the_city_does_not_have_stops_the_searches(chat, eval_user):
+    """Eval #15: no biryani in the city, and Genie searched 6 times until the turn ran out."""
+    me = eval_user(city="Pune", diet="veg")
+    llm = ScriptedLLM({"tools": [("search_restaurants", {"query": "biryani"})]},
+                      {"tools": [("search_restaurants", {"query": "veg biryani"}),
+                                 ("search_restaurants", {"cuisine": "Biryani"})]},
+                      {"text": "No biryani in Pune. North Indian or Chinese?"})  # fmt: skip
+    _, events = chat(me, "veg biryani", llm)
+    first, second, third = of(events, "tool_result")
+    assert first["ok"] and second["code"] == third["code"] == "SEARCH_STOPPED"
+    assert "Nothing in Pune matches this query" in second["summary"]
+    assert of(events, "done")[0]["tool_calls"] == 1  # only the first search ran
+    note = last_tool_text(llm.seen[2])
+    assert note.startswith("Not run:") and "Answer the user now" in note
+
+
+def test_two_empty_searches_in_a_row_stop_the_searches(chat, eval_user):
+    me = eval_user()  # Bengaluru has dosa, but none this cheap
+    steps = [
+        ("search_restaurants", {"query": "dosa", "max_price": price}) for price in (10, 20, 30)
+    ]
+    _, events = chat(me, "very cheap dosa", ScriptedLLM({"tools": steps}, {"text": "None."}))
+    codes = [r.get("code") for r in of(events, "tool_result")]
+    assert codes == [None, None, "SEARCH_STOPPED"]
+    assert "the last two searches found nothing" in of(events, "tool_result")[2]["summary"]
+
+
+def test_a_search_that_finds_something_resets_the_count(chat, eval_user):
+    me = eval_user()
+    steps = [("search_restaurants", {"query": "dosa", "max_price": 10}),
+             ("search_restaurants", {"query": "dosa"}),
+             ("search_restaurants", {"query": "dosa", "max_price": 20}),
+             ("search_restaurants", {"query": "dosa", "max_price": 300})]  # fmt: skip
+    _, events = chat(me, "dosa", ScriptedLLM({"tools": steps}, {"text": "Here."}))
+    assert all(r["ok"] for r in of(events, "tool_result"))
+
+
+def test_the_next_turn_can_search_again(chat, eval_user):
+    me = eval_user(city="Pune", diet="veg")
+    looping = ScriptedLLM({"tools": [("search_restaurants", {"query": "biryani"}),
+                                     ("search_restaurants", {"query": "veg biryani"})]},
+                          {"text": "None."})  # fmt: skip
+    _, first = chat(me, "veg biryani", looping)
+    cid = of(first, "start")[0]["conversation_id"]
+    llm = ScriptedLLM({"tools": [("search_restaurants", {"query": "paneer"})]}, {"text": "Here."})
+    _, events = chat(me, "you choose", llm, conversation_id=cid)
+    assert of(events, "tool_result")[0]["ok"] and of(events, "results")
