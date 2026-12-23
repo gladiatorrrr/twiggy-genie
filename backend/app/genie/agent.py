@@ -27,7 +27,7 @@ from anyio import CancelScope, to_thread
 
 from app.config import settings
 from app.db import SessionLocal
-from app.genie import gate, shaping, store, total_limit
+from app.genie import gate, grounding, shaping, store, total_limit
 from app.genie.chat_rules import CHECKED_TOOLS, ChatRules, is_save_yes
 from app.genie.llm import LLM, Completion, LLMUnavailable, TextDelta, parse_arguments
 from app.genie.mcp_client import MCPTools
@@ -106,6 +106,9 @@ class Usage:
     previewed: bool = False  # preview_order was called in this turn, whatever came of it
     empty_searches: int = 0  # searches in a row that found nothing
     stop_searching: str | None = None  # why later searches in this turn are not run (C35)
+    not_here: bool = False  # a search said the city does not have the dish or cuisine
+    found: list[dict[str, Any]] = field(default_factory=list)  # the last dishes a tool offered
+    replaced: int = 0  # replies that named what the chat had not seen, replaced by code (C36)
 
     def add(self, completion: Completion) -> None:
         self.tokens_in += completion.tokens_in
@@ -123,7 +126,8 @@ AUTO_PREVIEW_TEXT = (
 )
 NOT_HERE = (
     "Not run: {message} Do not search again in this turn. Answer the user now: say it is not "
-    "available here and offer what is, from this message or earlier results."
+    "available here, name only the cuisines listed, and ask which one to search. Name a dish, "
+    "price or time only if a tool result showed it."
 )
 NOTHING_TWICE = (
     "Not run: the last two searches found nothing. Do not search again in this turn. Answer "
@@ -153,6 +157,17 @@ def search_key(name: str, arguments: dict[str, Any] | None) -> str | None:
         return None
     used = {k: v for k, v in arguments.items() if v not in (None, [], "")}
     return json.dumps(used, sort_keys=True, ensure_ascii=False)
+
+
+_catalog: grounding.Catalog | None = None
+
+
+async def catalog() -> grounding.Catalog:
+    """The catalog's dish names, read once: the dataset does not change while the app runs."""
+    global _catalog
+    if _catalog is None:
+        _catalog = grounding.Catalog(await db(store.dish_names))
+    return _catalog
 
 
 async def db(function, *args):
@@ -264,7 +279,7 @@ class Genie:
                     schemas = await tools.tool_schemas()
                     async for event in self._loop(
                         tools, messages, schemas, deadline, usage, said, turn, message,
-                        lambda: pending, remember, cid, rules,
+                        lambda: pending, remember, cid, rules, profile,
                     ):  # fmt: skip
                         yield event
                     async for event in self._auto_preview(
@@ -310,34 +325,37 @@ class Genie:
             "tokens_in": usage.tokens_in, "tokens_out": usage.tokens_out,
             "cost_usd": round(usage.cost_usd, 6), "llm_calls": usage.llm_calls,
             "tool_calls": usage.tool_calls, "waited_seconds": round(usage.waited_seconds, 1),
+            "replaced_replies": usage.replaced,
             "latency_ms": round((time.monotonic() - started) * 1000),
         })  # fmt: skip
 
     async def _loop(
         self, tools: MCPTools, messages, schemas, deadline, usage: Usage, said: list[str],
         turn: int, message: str, current_pending, remember, cid: uuid.UUID, rules: ChatRules,
+        profile: Profile,
     ) -> AsyncIterator[Event]:  # fmt: skip
         for _ in range(settings.genie_max_llm_calls):
             if time.monotonic() > deadline - 5:
                 break
             completion: Completion | None = None
             async for part in self.llm.stream(messages, schemas, deadline):
-                if isinstance(part, TextDelta):
-                    said.append(part.text)
-                    yield Event("text", {"delta": part.text})
-                else:
+                if not isinstance(part, TextDelta):  # text is held until it is checked (C36)
                     completion = part
             assert completion is not None
             usage.add(completion)
+            text = await self._checked(completion, messages, usage, rules, profile)
+            if text:
+                said.append(text)
+                yield Event("text", {"delta": text})
             if not completion.tool_calls:
-                if not completion.text.strip():
+                if not text.strip():
                     fallback = "Sorry, I did not get that. Could you say it another way?"
                     said.append(fallback)
                     yield Event("text", {"delta": fallback})
                 return
             messages.append({
                 "role": "assistant",
-                "content": completion.text or None,
+                "content": text or None,
                 "tool_calls": [
                     {"id": c.id, "type": "function",
                      "function": {"name": c.name, "arguments": c.arguments}}
@@ -356,6 +374,27 @@ class Genie:
         stuck = "I could not finish that in one go. Could you tell me a little more specifically?"
         said.append(stuck)
         yield Event("text", {"delta": stuck})
+
+    async def _checked(
+        self, completion: Completion, messages, usage: Usage, rules: ChatRules, profile: Profile
+    ) -> str:
+        """The model's text, if the chat has seen every dish, price and time in it. Otherwise a
+        reply written by code, or nothing when tool calls follow (C36)."""
+        text = completion.text
+        if not text.strip():
+            return text
+        seen = grounding.Seen.of(messages[1:])  # all but the system prompt
+        problems = grounding.unsupported(
+            text, seen, await catalog(), (profile.budget, rules.max_total)
+        )
+        if not problems:
+            return text
+        usage.replaced += 1
+        logger.warning("Genie reply replaced: it named %s, which the chat had not seen", problems)
+        if completion.tool_calls:
+            return ""
+        cuisines = [] if usage.found else await db(store.cuisines_in, profile.city)
+        return grounding.safe_reply(profile.city, cuisines, usage.found, usage.not_here)
 
     async def _remember_preview(self, data: dict[str, Any], turn: int, remember) -> Event:
         preview = gate.from_preview_result(data, turn)
@@ -479,10 +518,13 @@ class Genie:
         if call.name == "search_restaurants" and not is_error:
             usage.empty_searches = usage.empty_searches + 1 if found_nothing(data) else 0
             if (message := not_available(data)) is not None:
+                usage.not_here = True
                 usage.stop_searching = NOT_HERE.format(message=message)
             elif usage.empty_searches >= 2:
                 usage.stop_searching = NOTHING_TWICE
         if not is_error and call.name in RESULT_TOOLS:
+            if found := grounding.found_dishes(call.name, shaping.for_tool(call.name, data)):
+                usage.found = found
             # For the web app's cards: exactly the cleaned data the model was given, nothing more.
             yield Event("results", {"id": trace_id, "tool": call.name,
                                     "data": shaping.for_tool(call.name, data)})  # fmt: skip

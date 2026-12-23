@@ -4,6 +4,7 @@ Synchronous like the rest of the app; the agent calls these through a thread. Ev
 the user id and only ever touches that user's rows.
 """
 
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -17,7 +18,7 @@ from app.core import ids
 from app.core.errors import AppError, ErrorCode
 from app.core.order_status import OrderStatus
 from app.genie.gate import PendingPreview
-from app.models import Dish, GenieConversation, GenieMessage, User
+from app.models import Dish, GenieConversation, GenieMessage, Restaurant, User
 from app.schemas.user import ProfileUpdate
 from app.services.orders import list_orders
 from app.services.users import update_profile
@@ -229,3 +230,15 @@ def dish_facts(db: Session, dish_id: str) -> dict[str, Any] | None:
         return None
     return {"id": dish.id, "name": dish.display_name, "price": dish.price,
             "restaurant_id": dish.restaurant_id}  # fmt: skip
+
+
+def dish_names(db: Session) -> list[str]:
+    """Every dish name in the catalog, without its variant: "Masala Dosa (Large)" gives
+    "masala dosa". For the reply check (C36)."""
+    names = db.scalars(select(Dish.display_name).distinct())
+    return sorted({re.sub(r"\s*\(.*\)$", "", name).strip().lower() for name in names})
+
+
+def cuisines_in(db: Session, city: str) -> list[str]:
+    query = select(Restaurant.cuisine).where(Restaurant.city == city).distinct()
+    return sorted(db.scalars(query))

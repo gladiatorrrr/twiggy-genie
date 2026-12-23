@@ -938,3 +938,82 @@ def test_the_next_turn_can_search_again(chat, eval_user):
     llm = ScriptedLLM({"tools": [("search_restaurants", {"query": "paneer"})]}, {"text": "Here."})
     _, events = chat(me, "you choose", llm, conversation_id=cid)
     assert of(events, "tool_result")[0]["ok"] and of(events, "results")
+
+
+BENGALURU_CUISINES = "Chinese, Desserts, North Indian, South Indian, Street Food"
+MADE_UP = (
+    "No veg biryani here, but try these:\n- Veg Fried Rice ₹180, 30 min\n- Veg Pulao ₹150, 25 min"
+)
+
+
+def test_c36_no_dish_found_means_cuisines_only_never_made_up_dishes(chat, client):
+    """The live bug: a Bengaluru veg guest asks for veg biryani. The search finds nothing, the
+    second search is stopped, and the model lists dishes, prices and times no tool returned."""
+    guest = client.post("/api/auth/guest", json={"city": "Bengaluru", "diet": "veg"})
+    assert guest.status_code == 201, guest.text
+    me = {"Authorization": f"Bearer {guest.json()['access_token']}"}
+    llm = ScriptedLLM({"tools": [("search_restaurants", {"query": "veg biryani"})]},
+                      {"tools": [("search_restaurants", {"query": "biryani"})]},
+                      {"text": MADE_UP})  # fmt: skip
+    _, events = chat(me, "show me veg biryani", llm)
+    assert [r.get("code") for r in of(events, "tool_result")] == [None, "SEARCH_STOPPED"]
+    reply = said(events)
+    for made_up in ("Fried Rice", "Pulao", "₹", "min"):
+        assert made_up not in reply
+    assert reply == (f"I could not find that in Bengaluru. Cuisines in Bengaluru: "
+                     f"{BENGALURU_CUISINES}. Which one should I search?")  # fmt: skip
+    assert of(events, "done")[0]["replaced_replies"] == 1
+    note = last_tool_text(llm.seen[2])
+    assert "name only the cuisines listed" in note and BENGALURU_CUISINES in note
+
+
+def test_a_reply_with_only_what_the_tools_returned_is_shown_as_written(chat, eval_user):
+    me = eval_user(city="Pune", diet="veg")
+
+    def grounded(messages):
+        dish = json.loads(last_tool_text(messages).split("\n", 1)[1])["restaurants"][0]["dishes"][0]
+        return {"text": f"{dish['name']} ({dish['id']}) is ₹{dish['price']}; two are "
+                        f"₹{2 * dish['price']}. Shall I add it?"}  # fmt: skip
+
+    llm = ScriptedLLM({"tools": [("search_restaurants", {"query": "noodles"})]}, grounded)
+    _, events = chat(me, "noodles", llm)
+    assert "Shall I add it?" in said(events) and "Here is what I found" not in said(events)
+    assert of(events, "done")[0]["replaced_replies"] == 0
+
+
+def test_a_made_up_price_is_replaced_by_the_dishes_the_search_found(chat, eval_user):
+    me = eval_user(city="Pune", diet="veg")
+    llm = ScriptedLLM({"tools": [("search_restaurants", {"query": "noodles"})]},
+                      {"text": "Veg Hakka Noodles for ₹99, here in 10 min!"})  # fmt: skip
+    _, events = chat(me, "noodles", llm)
+    reply = said(events)
+    assert "₹99" not in reply and "10 min" not in reply
+    found = of(events, "results")[0]["data"]["restaurants"][0]["dishes"][0]
+    assert reply.startswith("Here is what I found:")
+    assert f"{found['name']} ({found['id']}), ₹{found['price']}" in reply
+
+
+def test_made_up_text_before_a_tool_call_is_dropped(chat, eval_user):
+    me = eval_user(city="Pune", diet="veg")
+    llm = ScriptedLLM({"text": "Masala Dosa is ₹120, let me check.",
+                       "tools": [("search_restaurants", {"query": "dosa"})]},
+                      {"text": "Here are dosas."})  # fmt: skip
+    _, events = chat(me, "dosa", llm)
+    assert said(events) == "Here are dosas."
+    assert llm.seen[1][-2]["content"] is None  # the model does not see its own made-up text again
+
+
+def test_a_price_from_an_earlier_turn_may_be_repeated(chat, eval_user):
+    me = eval_user(city="Pune", diet="veg")
+
+    def grounded(messages):
+        dish = json.loads(last_tool_text(messages).split("\n", 1)[1])["restaurants"][0]["dishes"][0]
+        return {"text": f"{dish['name']} is ₹{dish['price']}."}
+
+    _, first = chat(me, "noodles", ScriptedLLM(
+        {"tools": [("search_restaurants", {"query": "noodles"})]}, grounded))  # fmt: skip
+    cid = of(first, "start")[0]["conversation_id"]
+    earlier = said(first)
+    _, events = chat(me, "how much was it?", ScriptedLLM({"text": f"It was: {earlier}"}),
+                     conversation_id=cid)  # fmt: skip
+    assert said(events) == f"It was: {earlier}"
