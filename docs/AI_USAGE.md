@@ -341,3 +341,26 @@ Tool: Claude Code (Claude Opus 5.5). The AI does not make commits; I review and 
   previewed by itself, and unnecessary questions only fell from 12 to 11. They come before the
   cart has anything in it.
 - **I reviewed/changed:** _to be filled in by me after review_
+
+
+### C36 and C37: made-up dishes on the live site, and city-aware prompts
+- **Asked:**
+  - When no search found dishes, name only the cuisines and ask which to search. Enforce it in
+    code: no dish or price in a reply that the chat has not seen.
+  - A regression test for the live case, and prompts on the home screen that fit the user's
+    city.
+- **AI generated:**
+  - `genie/grounding.py`, the held-and-checked reply in `agent.py`, and the new `NOT_HERE`
+    wording;
+  - `store.dish_names` and `store.cuisines_in`;
+  - `suggestions.json`, `suggestions.ts`, the backend and web tests, and C36 and C37.
+- **AI choices to check:**
+  - Replies no longer stream word by word, so they can be checked before anyone sees them.
+  - Numbers the user typed count as seen, and a time may be 5 minutes off a seen ETA.
+  - Ingredient words (chicken, paneer, egg, peanut...) are not treated as dish names, so a
+    refusal can name them.
+- **How it was checked:**
+  - Tests: backend 778, web 74, browser 10.
+  - Mutation check: with the check off, 3 chat tests fail.
+  - Not yet run against the live model.
+- **I reviewed/changed:** _to be filled in by me after review_

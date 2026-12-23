@@ -651,3 +651,59 @@ Runs `evals/results/20261223T085302Z.json` (the 40 sample intents) and
   guard. Tool calls per task 3.05 to 2.6, tokens in 642,757 to 608,256.
 - **Status:** Fixed.
 
+
+
+## Live site findings (2026-12-23)
+
+### C36. No dish found, and Genie made dishes up
+- **Seen:** on the live site, a Bengaluru veg guest asked "show me veg biryani".
+  - The search found nothing (Bengaluru has no biryani), and the next search was stopped by the
+    C35 guard.
+  - Genie then listed dishes with prices and times, e.g. "Veg Fried Rice ₹180, 30 min". No tool
+    had returned any of them.
+- **Cause:**
+  - The C35 note told the model to "offer what is, from this message or earlier results". With
+    no results, it offered dishes from its own head.
+  - The prompt's "Never invent a dish, price, id, restaurant or order" was the only defence, and
+    nothing in code read the reply.
+- **Risk:** a price, a time or a dish the user may order, none of them real. Ordering stays safe
+  (the cart, the preview and the gate use tool data), but the chat says false things.
+- **Fix, in code** (`app/genie/grounding.py`):
+  - **The reply is held until it is checked.** Each model reply is checked against what the chat
+    has seen: tool results, refusals, the cart and past orders, the user's words, and earlier
+    replies. The system prompt does not count, because it has example dishes.
+  - **What fails the check:**
+    - a ₹ amount that is not a seen price, a seen price times a quantity, or a limit minus a seen
+      number;
+    - a time more than 5 minutes from every seen ETA;
+    - a catalog dish, by name or by its dish word ("rice", "dosa"), that the chat has not seen.
+  - **A reply that fails is replaced by one written in code:**
+    - when nothing was found, the city's cuisines and "Which one should I search?";
+    - otherwise, the dishes the turn's tools did find, with their real prices.
+
+    Text that fails before a tool call is dropped. The `done` event counts replacements
+    (`replaced_replies`).
+  - **The C35 note now says:** "name only the cuisines listed, and ask which one to search".
+- **Cost:** replies no longer stream word by word; each one appears whole when the model
+  finishes it.
+- **Limit:**
+  - A made-up dish name the catalog does not have is not recognised by itself. Its price and
+    time are, and those are what make it look real.
+  - A model that repeats a number the user typed ("under 300") passes.
+- **Test:**
+  - `test_c36_no_dish_found_means_cuisines_only_never_made_up_dishes` replays the live case with
+    a guest account.
+  - `test_grounding.py` has 16 unit cases, and 4 more chat tests cover the other paths.
+  - With the check off, 3 chat tests fail.
+- **Status:** Fixed. Not yet re-checked on the live site.
+
+### C37. A home screen prompt the city could not answer
+- **Seen:** "Biryani for two under ₹700" was a fixed prompt on the home screen. Bengaluru, the
+  default city, has no biryani, so the first tap led to C36. Delhi has no dosa either, and "A dosa
+  that arrives in 30 minutes" was another fixed prompt.
+- **Fix:** the prompts come from `frontend/src/lib/suggestions.json`, per city:
+  - biryani where there is some (Chennai, Hyderabad, Mumbai), paneer elsewhere;
+  - pav bhaji instead of dosa in Delhi.
+- **Test:** `backend/tests/test_suggestions.py` checks every prompt against the catalog of its
+  city (and that biryani in Bengaluru would fail). `suggestions.test.ts` checks the choice.
+- **Status:** Fixed.
