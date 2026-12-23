@@ -1,0 +1,36 @@
+{
+  "_comment": "Home screen prompts per city. Each 'check' must find a dish in that city: backend/tests/test_suggestions.py checks it against the catalog.",
+  "common": {
+    "spicy": { "emoji": "🌶️", "text": "Something spicy under ₹300", "check": { "min_spice": 3, "max_price": 300 } },
+    "light": { "emoji": "🥗", "text": "Something light and not fried for dinner", "check": null }
+  },
+  "cities": {
+    "Bengaluru": [
+      { "emoji": "🥞", "text": "A dosa that arrives in 30 minutes", "check": { "query": "dosa" } },
+      { "emoji": "🧀", "text": "Paneer for two under ₹700", "check": { "query": "paneer", "max_price": 350 } }
+    ],
+    "Chennai": [
+      { "emoji": "🥞", "text": "A dosa that arrives in 30 minutes", "check": { "query": "dosa" } },
+      { "emoji": "🍛", "text": "Biryani for two under ₹700", "check": { "query": "biryani", "max_price": 350 } }
+    ],
+    "Delhi": [
+      { "emoji": "🥙", "text": "Pav bhaji that arrives in 30 minutes", "check": { "query": "pav bhaji" } },
+      { "emoji": "🧀", "text": "Paneer for two under ₹700", "check": { "query": "paneer", "max_price": 350 } }
+    ],
+    "Hyderabad": [
+      { "emoji": "🥞", "text": "A dosa that arrives in 30 minutes", "check": { "query": "dosa" } },
+      { "emoji": "🍛", "text": "Biryani for two under ₹700", "check": { "query": "biryani", "max_price": 350 } }
+    ],
+    "Mumbai": [
+      { "emoji": "🥞", "text": "A dosa that arrives in 30 minutes", "check": { "query": "dosa" } },
+      { "emoji": "🍛", "text": "Biryani for two under ₹700", "check": { "query": "biryani", "max_price": 350 } }
+    ],
+    "Pune": [
+      { "emoji": "🥞", "text": "A dosa that arrives in 30 minutes", "check": { "query": "dosa" } },
+      { "emoji": "🧀", "text": "Paneer for two under ₹700", "check": { "query": "paneer", "max_price": 350 } }
+    ]
+  },
+  "fallback": [
+    { "emoji": "🧀", "text": "Paneer for two under ₹700", "check": { "query": "paneer", "max_price": 350 } }
+  ]
+}

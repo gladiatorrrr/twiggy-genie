@@ -21,13 +21,7 @@ import {
   profileDiffers,
 } from "../lib/chat";
 import { sendToGenie } from "../lib/genie";
-
-const EXAMPLES = [
-  { emoji: "🌶️", text: "Something spicy under ₹300" },
-  { emoji: "🥞", text: "A dosa that arrives in 30 minutes" },
-  { emoji: "🍛", text: "Biryani for two under ₹700" },
-  { emoji: "🥗", text: "Something light and not fried for dinner" },
-];
+import { suggestionsFor } from "../lib/suggestions";
 
 const saved = (userId: string) => `twiggy-genie-chat:${userId}`;
 
@@ -244,7 +238,7 @@ export function Chat() {
                 <div className="suggestions">
                   <span className="label">Try asking</span>
                   <div className="prompt-grid">
-                    {EXAMPLES.map((example) => (
+                    {suggestionsFor(user!.city).map((example) => (
                       <button key={example.text} type="button" className="prompt-card" onClick={() => send(example.text)}>
                         <span aria-hidden="true">{example.emoji}</span>
                         {example.text}
