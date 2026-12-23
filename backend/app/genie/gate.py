@@ -83,6 +83,21 @@ def ack_question(pending: PendingPreview, high_value_limit: int, budget: int | N
     )
 
 
+def confirmed_arguments(pending: PendingPreview) -> dict[str, Any]:
+    """The place_order call this preview allows: its id and exactly the flags it needs."""
+    return {"confirmation_id": pending.confirmation_id} | {
+        flag: True for flag in pending.required_acks
+    }
+
+
+def ready_to_place(pending: PendingPreview | None, turn: int, message: str) -> bool:
+    """True when this message lets the pending preview be placed now: the gate passes the exact
+    call confirmed_arguments() gives. Code then places it; the model does not choose (C38)."""
+    return pending is not None and (
+        check_place_order(confirmed_arguments(pending), pending, turn, message) is None
+    )
+
+
 def check_place_order(
     arguments: dict[str, Any], pending: PendingPreview | None, turn: int, message: str
 ) -> str | None:

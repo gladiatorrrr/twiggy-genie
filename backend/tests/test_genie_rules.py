@@ -75,6 +75,20 @@ def test_place_order_blocked(arguments, pending, turn, message, reason):
     assert reason in check_place_order(arguments, pending, turn, message)
 
 
+def test_ready_to_place_only_when_the_gate_passes_the_exact_call():
+    """C38: code places the order itself only when the gate allows exactly this call."""
+    acks = [gate.OVER_BUDGET]
+    assert gate.confirmed_arguments(preview(acks)) == {"confirmation_id": "conf-1",
+                                                       gate.OVER_BUDGET: True}  # fmt: skip
+    assert gate.ready_to_place(preview(), 2, "yes")
+    assert gate.ready_to_place(preview(acks, asked=2), 3, "haan")
+    assert not gate.ready_to_place(None, 2, "yes")
+    assert not gate.ready_to_place(preview(shown=2), 2, "yes")  # not shown yet
+    assert not gate.ready_to_place(preview(), 2, "yes but make it two")
+    assert not gate.ready_to_place(preview(acks), 2, "yes")  # the question comes first
+    assert not gate.ready_to_place(preview(acks, asked=2), 2, "yes")  # asked in this turn
+
+
 def test_large_total_needs_two_separate_yeses():
     acks = [gate.HIGH_VALUE, gate.OVER_BUDGET]
     flags = {gate.HIGH_VALUE: True, gate.OVER_BUDGET: True}

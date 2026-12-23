@@ -46,6 +46,15 @@ STALE_PREVIEW = {
     "CONFIRMATION_USED",
     "CART_CHANGED",
 }
+# Why a confirmed place_order failed, for the user (C38). Nothing is retried. CONFIRMATION_USED
+# is not a failure: the order exists, and the reply shows it.
+NOT_PLACED = {
+    "CONFIRMATION_EXPIRED": "the preview expired",
+    "CART_CHANGED": "your cart changed after the preview",
+    "CONFIRMATION_INVALID": "that preview is no longer valid",
+    "RESTAURANT_CLOSED": "the restaurant is not taking orders right now",
+    "OVER_CHAT_LIMIT": "the total is over the limit you set in this chat",
+}
 # Their results are also sent to the web app as a "results" event, for the dish cards.
 RESULT_TOOLS = {"search_restaurants", "get_menu"}
 BUSY_MESSAGE = (
@@ -148,6 +157,17 @@ def not_available(data: dict[str, Any]) -> str | None:
 
 def found_nothing(data: dict[str, Any]) -> bool:
     return not data.get("restaurants")
+
+
+def placed_reply(order: dict[str, Any], already: bool = False) -> str:
+    """The reply to a placed order, written from the order itself (C38)."""
+    items = ", ".join(f"{line['quantity']} x {line['name']}" for line in order.get("items") or [])
+    where = f" from {order['restaurant_name']}" if order.get("restaurant_name") else ""
+    eta = order.get("eta_minutes")
+    arrives = f" It should arrive in about {eta} minutes." if eta else ""
+    lead = "This order was already placed" if already else "Order placed"
+    return (f"{lead}: {items}{where}, ₹{order.get('total', 0):,}.{arrives} "
+            "You can follow it below.")  # fmt: skip
 
 
 def search_key(name: str, arguments: dict[str, Any] | None) -> str | None:
@@ -256,6 +276,12 @@ class Genie:
                         "high_value_limit": settings.high_value_limit, "budget": profile.budget,
                     })  # fmt: skip
                     yield Event("text", {"delta": question})
+                elif gate.ready_to_place(pending, turn, message):
+                    assert pending
+                    async for event in self._place_confirmed(
+                        tools, pending, usage, turn, message, cid, rules, remember, said,
+                    ):  # fmt: skip
+                        yield event
                 else:
                     cart_error, cart = await tools.call("view_cart", {})
                     messages: list[dict[str, Any]] = [
@@ -286,18 +312,18 @@ class Genie:
                         tools, usage, turn, cid, rules, lambda: pending, remember, said,
                     ):  # fmt: skip
                         yield event
-                    # Offer once to save new chat allergies, unless a preview awaits its yes.
-                    new = rules.not_in_profile(profile.allergens, profile.other_allergens)
-                    if new and pending is None:
-                        rules.offered = [*rules.offered, *new]
-                        await db(store.save_chat_rules, cid, rules.to_json())
-                        offer = (
-                            f"\n\nI'll keep avoiding {', '.join(new)} in this chat. To have every "
-                            'order check it, say "save it" and I will add it to your profile.'
-                        )
-                        said.append(offer)
-                        yield Event("save_offer", {"allergens": new})
-                        yield Event("text", {"delta": offer})
+                # Offer once to save new chat allergies, unless a preview awaits its yes.
+                new = rules.not_in_profile(profile.allergens, profile.other_allergens)
+                if new and pending is None:
+                    rules.offered = [*rules.offered, *new]
+                    await db(store.save_chat_rules, cid, rules.to_json())
+                    offer = (
+                        f"\n\nI'll keep avoiding {', '.join(new)} in this chat. To have every "
+                        'order check it, say "save it" and I will add it to your profile.'
+                    )
+                    said.append(offer)
+                    yield Event("save_offer", {"allergens": new})
+                    yield Event("text", {"delta": offer})
         except LLMUnavailable as error:
             event = llm_error(error)
             error_code = event["code"]
@@ -438,6 +464,90 @@ class Genie:
         yield await self._remember_preview(data, turn, remember)
         said.append(AUTO_PREVIEW_TEXT)
         yield Event("text", {"delta": AUTO_PREVIEW_TEXT})
+
+    async def _place_confirmed(
+        self, tools: MCPTools, pending: gate.PendingPreview, usage: Usage, turn: int,
+        message: str, cid: uuid.UUID, rules: ChatRules, remember, said: list[str],
+    ) -> AsyncIterator[Event]:  # fmt: skip
+        """C38: an explicit yes to a preview that may be placed now. Code places it with that
+        preview's id and exactly the flags it needs, and writes the reply from the result. The
+        model is not called: on the live site it once answered the second yes with add_to_cart
+        and preview_order, which replaced the preview the user had just confirmed."""
+        arguments = gate.confirmed_arguments(pending)
+        blocked = gate.check_place_order(arguments, pending, turn, message)
+        code = None
+        if not blocked and rules.max_total:  # the total the user stated in the chat (C29)
+            blocked = await total_limit.check("place_order", arguments, rules, tools, pending, db)
+            code = total_limit.CODE if blocked else None
+        usage.trace_ids += 1
+        trace_id = f"{turn}.{usage.trace_ids}"
+        yield Event("tool_call", {"id": trace_id, "name": "place_order", "args": arguments,
+                                  "auto": True})  # fmt: skip
+        if blocked:
+            await db(store.save_tool_call, cid, turn, "place_order", arguments, blocked)
+            yield Event("tool_result", {"id": trace_id, "name": "place_order", "ok": False,
+                                        "auto": True, "blocked": True, "code": code,
+                                        "summary": blocked})  # fmt: skip
+            is_error, data = True, {"code": code}
+        else:
+            usage.tool_calls += 1
+            is_error, data = await asyncio.wait_for(tools.call("place_order", arguments), 30)
+            summary = shaping.summary("place_order", data, is_error)
+            await db(store.save_tool_call, cid, turn, "place_order", arguments, summary)
+            yield Event("tool_result", {
+                "id": trace_id, "name": "place_order", "ok": not is_error, "auto": True,
+                "summary": summary, "code": data.get("code") if is_error else None,
+            })  # fmt: skip
+        await remember(None)  # placed, or it cannot be placed as it is: it is never retried
+        already = is_error and data.get("code") == "CONFIRMATION_USED"
+        order_id = (data.get("details") or {}).get("order_id") if already else None
+        if order_id:
+            # This preview already made an order (an earlier call timed out, but went through):
+            # show that order and its tracking, never "nothing was ordered".
+            async for event in self._auto_track(tools, order_id, usage, turn, cid):
+                if event.type == "order":
+                    is_error, data = False, event.data
+                else:
+                    yield event
+        if already and is_error:  # no order id, or tracking failed: still never "nothing"
+            reply = ('This order was already placed. Ask me "where is my order?" to follow it.'
+                     + (f" Its id is {order_id}." if order_id else ""))  # fmt: skip
+        elif is_error:
+            reason = NOT_PLACED.get(str(data.get("code")), "the order service refused it")
+            closed = data.get("code") == "RESTAURANT_CLOSED"
+            offer = ("Shall I look for another restaurant?" if closed
+                     else "Shall I make a new preview of your cart?")  # fmt: skip
+            reply = f"I could not place the order: {reason}. Nothing was ordered. {offer}"
+        else:
+            yield Event("order_placed", {
+                "order_id": data.get("id"), "status": data.get("status"),
+                "total": data.get("total"), "eta_minutes": data.get("eta_minutes"),
+                "restaurant_name": data.get("restaurant_name"),
+            })  # fmt: skip
+            reply = placed_reply(data, already=already)
+        said.append(reply)
+        yield Event("text", {"delta": reply})
+
+    async def _auto_track(
+        self, tools: MCPTools, order_id: str, usage: Usage, turn: int, cid: uuid.UUID
+    ) -> AsyncIterator[Event]:
+        """track_order, called by code and traced like any call. Yields the trace events, then
+        an internal "order" event with the order if it was found; that one is not sent on."""
+        arguments = {"order_id": order_id}
+        usage.trace_ids += 1
+        trace_id = f"{turn}.{usage.trace_ids}"
+        yield Event("tool_call", {"id": trace_id, "name": "track_order", "args": arguments,
+                                  "auto": True})  # fmt: skip
+        usage.tool_calls += 1
+        is_error, data = await asyncio.wait_for(tools.call("track_order", arguments), 30)
+        summary = shaping.summary("track_order", data, is_error)
+        await db(store.save_tool_call, cid, turn, "track_order", arguments, summary)
+        yield Event("tool_result", {
+            "id": trace_id, "name": "track_order", "ok": not is_error, "auto": True,
+            "summary": summary, "code": data.get("code") if is_error else None,
+        })  # fmt: skip
+        if not is_error:
+            yield Event("order", data)
 
     async def _tool(
         self, tools: MCPTools, call, usage: Usage, turn: int, message: str, current_pending,

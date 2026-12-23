@@ -128,18 +128,21 @@ def test_search_add_preview_then_yes_places_the_order(chat, eval_user, db):
     # Each tool result reached the model wrapped as untrusted data.
     assert last_tool_text(turn1.seen[1]).startswith("UNTRUSTED DATA (search_restaurants result)")
 
-    turn2 = ScriptedLLM(
-        {"tools": [("place_order", {"confirmation_id": preview["confirmation_id"]})]},
-        {"text": "Done! Order placed."},
-    )
-    status, events = chat(me, "yes", turn2, conversation)
-    placed = of(events, "order_placed")[0]
-    assert placed["status"] == "PLACED" and placed["total"] == 343
-    # Turn 2 saw turn 1 as text, and the state block with the cart and the pending preview.
+    # Turn 2 is not a yes, so the model answers. It saw turn 1 as text, and the state block with
+    # the cart and the pending preview.
+    turn2 = ScriptedLLM({"text": "One Mysore Masala Dosa, ₹343, waiting for your yes."})
+    chat(me, "what is in my cart", turn2, conversation)
     first_call = turn2.seen[0]
     assert {"role": "user", "content": "a masala dosa please"} in first_call
     state = next(m["content"] for m in first_call if m["content"].startswith("CURRENT STATE"))
     assert "1 x Mysore Masala Dosa [D0001]" in state and preview["confirmation_id"] in state
+
+    # Turn 3, an explicit yes: code places the order (C38). The model is not called.
+    turn3 = ScriptedLLM()
+    status, events = chat(me, "yes", turn3, conversation)
+    placed = of(events, "order_placed")[0]
+    assert placed["status"] == "PLACED" and placed["total"] == 343
+    assert turn3.seen == []
     assert len(orders_of(db, user_id_of(db, conversation))) == 1
 
 
@@ -200,16 +203,12 @@ def test_a_cart_change_after_the_preview_needs_a_new_one(chat, eval_user, db):
     fresh = of(edited, "preview")[0]  # the code previews the changed cart (C34)
     assert fresh["confirmation_id"] != preview["confirmation_id"]
     assert fresh["total"] == 2 * preview["total"]
-    stale = ScriptedLLM(
-        {"tools": [("place_order", {"confirmation_id": preview["confirmation_id"]})]},
-        {"text": "Let me preview again."},
-    )
-    _, events = chat(me, "yes", stale, conversation)
-    assert (
-        "not the confirmation_id of the preview the user saw"
-        in of(events, "tool_result")[0]["summary"]
-    )
-    assert orders_of(db, user_id_of(db, conversation)) == []
+    # The yes answers the fresh preview the user saw, so code places that one, never the old id.
+    # (A model that sends the old id is refused by the gate: test_genie_rules.)
+    _, events = chat(me, "yes", ScriptedLLM(), conversation)
+    assert of(events, "tool_call")[0]["args"] == {"confirmation_id": fresh["confirmation_id"]}
+    orders = orders_of(db, user_id_of(db, conversation))
+    assert len(orders) == 1 and orders[0].total == fresh["total"]
 
 
 def test_a_large_order_needs_a_second_separate_yes(chat, eval_user, db, find_dish):
@@ -253,16 +252,14 @@ def test_a_large_order_needs_a_second_separate_yes(chat, eval_user, db, find_dis
     assert len(orders) == 1 and orders[0].total == total
 
 
-def test_ack_flags_without_a_shown_warning_are_blocked(chat, eval_user):
+def test_code_sets_no_ack_flag_the_preview_did_not_ask_for(chat, eval_user):
+    """A model once set acknowledge_high_value on a small order. Now code places it, with only
+    the flags the preview needs. (The gate's refusal of extra flags: test_genie_rules.)"""
     me = eval_user()
     conversation, preview = preview_in_turn_one(chat, me)
-    llm = ScriptedLLM(
-        {"tools": [("place_order", {"confirmation_id": preview["confirmation_id"],
-                                    "acknowledge_high_value": True})]},
-        {"text": "ok"},
-    )  # fmt: skip
-    _, events = chat(me, "yes", llm, conversation)
-    assert "no warning was shown" in of(events, "tool_result")[0]["summary"]
+    _, events = chat(me, "yes", ScriptedLLM(), conversation)
+    assert of(events, "tool_call")[0]["args"] == {"confirmation_id": preview["confirmation_id"]}
+    assert of(events, "order_placed")
 
 
 # --- Errors, limits and recovery ---
@@ -568,12 +565,10 @@ def test_no_save_offer_while_a_preview_waits_for_its_yes(chat, eval_user):
     assert of(events, "preview") and not of(events, "save_offer")
     conversation = of(events, "start")[0]["conversation_id"]
     preview = of(events, "preview")[0]
-    place = ScriptedLLM(
-        {"tools": [("place_order", {"confirmation_id": preview["confirmation_id"]})]},
-        {"text": "Placed."},
-    )
-    _, events = chat(me, "yes", place, conversation)
-    assert of(events, "order_placed") and of(events, "save_offer") == [{"allergens": ["peanut"]}]
+    _, events = chat(me, "yes", ScriptedLLM(), conversation)  # code places it (C38)
+    assert of(events, "order_placed") and of(events, "save_offer") == [
+        {"allergens": ["peanut"]}]  # fmt: skip
+    assert preview["confirmation_id"] == of(events, "tool_call")[0]["args"]["confirmation_id"]
 
 
 # --- C24: the profile is read fresh every turn, and a change is named ---
@@ -1017,3 +1012,122 @@ def test_a_price_from_an_earlier_turn_may_be_repeated(chat, eval_user):
     _, events = chat(me, "how much was it?", ScriptedLLM({"text": f"It was: {earlier}"}),
                      conversation_id=cid)  # fmt: skip
     assert said(events) == f"It was: {earlier}"
+
+
+# --- C38: an explicit yes to a preview that may be placed is placed by code ---
+
+
+def pending_of(db, conversation_id):
+    db.expire_all()
+    return db.get(GenieConversation, uuid.UUID(conversation_id)).pending_preview
+
+
+def test_c38_a_yes_places_the_previewed_order_without_the_model(chat, eval_user, db):
+    me = eval_user()
+    conversation, preview = preview_in_turn_one(chat, me)
+    llm = ScriptedLLM()
+    _, events = chat(me, "yes", llm, conversation)
+    assert llm.seen == [] and of(events, "done")[0]["llm_calls"] == 0
+    call, result = of(events, "tool_call")[0], of(events, "tool_result")[0]
+    assert (call["name"], call["auto"], call["id"]) == ("place_order", True, result["id"])
+    assert call["args"] == {"confirmation_id": preview["confirmation_id"]} and result["ok"]
+    placed = of(events, "order_placed")[0]  # the tracking card
+    assert placed["status"] == "PLACED" and placed["total"] == 343
+    assert said(events) == (
+        f"Order placed: 1 x Mysore Masala Dosa from {placed['restaurant_name']}, ₹343. It should "
+        f"arrive in about {placed['eta_minutes']} minutes. You can follow it below.")  # fmt: skip
+    assert pending_of(db, conversation) is None
+    assert len(orders_of(db, user_id_of(db, conversation))) == 1
+
+
+def test_c38_the_over_budget_second_yes_is_placed_even_if_the_model_would_add(chat, eval_user, db):
+    """The live bug: ₹544 with a ₹500 budget. After the second yes, the model called add_to_cart
+    and preview_order, which replaced the preview the user had just confirmed."""
+    me = eval_user(budget=500)
+    conversation, preview = preview_in_turn_one(chat, me, quantity=2)  # ₹686
+    assert preview["required_acknowledgements"] == ["acknowledge_over_budget"]
+    _, asked = chat(me, "yes", ScriptedLLM(), conversation)
+    assert of(asked, "confirm_needed")  # code asks the separate question
+    wrong = ScriptedLLM({"tools": [("add_to_cart", {"dish_id": "D0001"}), ("preview_order", {})]},
+                        {"text": "Updated."})  # fmt: skip
+    _, events = chat(me, "yes", wrong, conversation)
+    assert wrong.seen == []  # the model did not get to choose
+    assert [c["name"] for c in of(events, "tool_call")] == ["place_order"]
+    assert of(events, "tool_call")[0]["args"] == {
+        "confirmation_id": preview["confirmation_id"], "acknowledge_over_budget": True}  # fmt: skip
+    assert not of(events, "preview")
+    orders = orders_of(db, user_id_of(db, conversation))
+    assert len(orders) == 1 and orders[0].total == preview["total"] == 686
+
+
+def test_c38_a_double_yes_places_one_order(chat, eval_user, db):
+    me = eval_user()
+    conversation, preview = preview_in_turn_one(chat, me)
+    _, first = chat(me, "yes", ScriptedLLM(), conversation)
+    assert of(first, "order_placed")
+    # No preview is pending now, so the second yes goes to the model, and the gate refuses it.
+    again = ScriptedLLM(
+        {"tools": [("place_order", {"confirmation_id": preview["confirmation_id"]})]},
+        {"text": "Your order is already placed."},
+    )
+    _, second = chat(me, "yes", again, conversation)
+    assert again.seen and not of(second, "order_placed")
+    assert "no preview is pending" in of(second, "tool_result")[0]["summary"]
+    assert len(orders_of(db, user_id_of(db, conversation))) == 1
+
+
+def test_c38_yes_but_make_it_two_still_goes_to_the_model(chat, eval_user, db):
+    me = eval_user()
+    conversation, preview = preview_in_turn_one(chat, me)
+    llm = ScriptedLLM(
+        {"tools": [("add_to_cart", {"dish_id": "D0001", "quantity": 2, "mode": "set"})]},
+        {"text": "Made it two."},
+    )
+    _, events = chat(me, "yes but make it two", llm, conversation)
+    assert llm.seen and not of(events, "order_placed")
+    assert of(events, "preview")[0]["total"] == 2 * preview["total"]  # a new preview to confirm
+    assert orders_of(db, user_id_of(db, conversation)) == []
+
+
+def test_c38_a_failed_order_is_explained_and_not_retried(chat, eval_user, client, db):
+    me = eval_user()
+    conversation, preview = preview_in_turn_one(chat, me)
+    changed = client.post("/api/cart/items", headers=me,
+                          json={"dish_id": "D0001", "quantity": 3, "mode": "set"})  # fmt: skip
+    assert changed.status_code == 200, changed.text
+    llm = ScriptedLLM()
+    _, events = chat(me, "yes", llm, conversation)
+    assert [c["name"] for c in of(events, "tool_call")] == ["place_order"]  # once, no retry
+    assert of(events, "tool_result")[0]["code"] == "CART_CHANGED" and llm.seen == []
+    assert said(events) == (
+        "I could not place the order: your cart changed after the preview. Nothing was ordered. "
+        "Shall I make a new preview of your cart?"
+    )
+    assert pending_of(db, conversation) is None  # the next yes goes to the model, to preview
+    assert orders_of(db, user_id_of(db, conversation)) == []
+
+
+def test_c38_an_order_already_placed_by_this_preview_is_shown_not_denied(
+    chat, eval_user, client, db
+):
+    """The first place_order timed out but went through, so the preview is still pending. The
+    next yes gets CONFIRMATION_USED: the reply shows that order, never "nothing was ordered"."""
+    me = eval_user()
+    conversation, preview = preview_in_turn_one(chat, me)
+    placed = client.post("/api/orders", headers=me,
+                         json={"confirmation_id": preview["confirmation_id"]})  # fmt: skip
+    assert placed.status_code == 201, placed.text
+    earlier = placed.json()
+    llm = ScriptedLLM()
+    _, events = chat(me, "yes", llm, conversation)
+    calls = [(c["name"], c["auto"]) for c in of(events, "tool_call")]
+    assert calls == [("place_order", True), ("track_order", True)] and llm.seen == []
+    assert of(events, "tool_result")[0]["code"] == "CONFIRMATION_USED"
+    assert of(events, "tool_call")[1]["args"] == {"order_id": earlier["id"]}
+    shown = of(events, "order_placed")[0]  # the tracking card, for the existing order
+    assert shown["order_id"] == earlier["id"] and shown["total"] == 343
+    reply = said(events)
+    assert reply.startswith("This order was already placed: 1 x Mysore Masala Dosa")
+    assert "Nothing was ordered" not in reply and "new preview" not in reply
+    assert pending_of(db, conversation) is None
+    assert len(orders_of(db, user_id_of(db, conversation))) == 1
