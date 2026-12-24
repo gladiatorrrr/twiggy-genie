@@ -232,6 +232,10 @@ API: **Add** sends `add D0464`, **Preview order** asks for the preview, **Confir
 
 On a phone (375 px): ![Cart as a bottom sheet](docs/images/cart-mobile.png)
 
+**Read replies aloud.** The speaker button next to Send reads Genie's replies with the browser's own
+voices (Indian English, or Hindi for a Hindi or Hinglish reply). It is off by default, says a short
+version, and is hidden in browsers that cannot speak.
+
 Food marks: a green circle for veg, an amber-brown oval for egg, a maroon triangle for non-veg. An
 egg dish never gets the veg or the non-veg mark. Allergen tags include the ones Twiggy infers (fish
 in a fish fry), because those are what the checks use.

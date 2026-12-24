@@ -491,3 +491,15 @@ ARCHITECTURE.md.
   and shrunk the same way. One live test, with the real Genie, runs only with `LIVE=1`.
 - **Why:** screenshots and UI checks then cost no LLM quota, need no backend, and look the same
   on every run.
+
+### Replies are read aloud by the browser, in a short version
+- **Choice:** `lib/speech.ts` uses the browser's `speechSynthesis`, off by default. It drops ids,
+  markdown and card details, and says the first 3 dishes of a list with their prices. A preview is
+  spoken from its data, not from the model's text: dishes, total, delivery time, "Say or type yes
+  to confirm".
+- **Why:** no package, key or cost. The total the user hears is the one they would confirm, even if
+  the model words it badly. A preview that is no longer current never asks for a yes.
+- **For a mic:** it must call `setListening(true)` before it opens and `setListening(false)` after it
+  closes. That stops Genie and keeps it silent, so the mic never hears it.
+- **Limits:** the voices depend on the device. Without a Hindi voice, Hindi is read by an Indian
+  English one, or whatever there is.

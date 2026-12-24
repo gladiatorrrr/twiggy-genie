@@ -1053,11 +1053,16 @@ textarea {
   border-color: var(--brand);
   box-shadow: var(--focus);
 }
-.button.send {
+.button.send,
+.button.read-aloud {
   width: 48px;
   min-height: 48px;
   padding: 0;
   border-radius: 16px;
+}
+.button.read-aloud[aria-pressed="true"] {
+  border-color: var(--brand);
+  color: var(--brand-600);
 }
 
 /* ---------- Cards ---------- */

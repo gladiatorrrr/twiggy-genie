@@ -99,3 +99,26 @@ test("chat: results, menu, cart, checkout, second check and tracking", async ({ 
   await order.scrollIntoViewIfNeeded();
   await save(page, "tracking", info.project.name);
 });
+
+test("read replies aloud: the toggle fits, works with the keyboard and speaks the preview", async ({ page }) => {
+  await page.addInitScript(() => {
+    const said: string[] = [];
+    const fake = { getVoices: () => [], speak: (u: SpeechSynthesisUtterance) => said.push(u.text), cancel: () => undefined };
+    Object.defineProperty(window, "speechSynthesis", { value: fake });
+    Object.assign(window, { said });
+  });
+  const said = () => page.evaluate(() => (window as unknown as { said: string[] }).said.join(" "));
+  await mockBackend(page, { signedIn: true });
+  await page.goto("/chat");
+  const toggle = page.getByRole("button", { name: "Read replies aloud" });
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(toggle).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("button", { name: "Send" })).toBeInViewport({ ratio: 1 });
+  await toggle.focus();
+  await page.keyboard.press("Space");
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+
+  await ask(page, "Show me the order preview");
+  await expect.poll(said).toContain("Total 915 rupees. Arrives in about 42 minutes. Say or type yes to confirm.");
+  if (process.env.SPEECH_SHOT) await page.screenshot({ path: `${process.env.SPEECH_SHOT}-${test.info().project.name}.png` });
+});

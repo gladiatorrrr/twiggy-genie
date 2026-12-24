@@ -22,6 +22,7 @@ import {
   profileDiffers,
 } from "../lib/chat";
 import { sendToGenie } from "../lib/genie";
+import { loadReadAloud, saveReadAloud, speak, speechLang, speechSupported, spokenReply, stopSpeaking } from "../lib/speech";
 import { suggestionsFor } from "../lib/suggestions";
 
 const saved = (userId: string) => `twiggy-genie-chat:${userId}`;
@@ -106,12 +107,43 @@ export function Chat() {
     };
   }, [state.turns]);
 
+  // Read replies aloud. Only a turn sent from this page is spoken, never a restored chat.
+  const [readAloud, setReadAloud] = useState(loadReadAloud);
+  const toSpeak = useRef<string | null>(null);
+  useEffect(() => {
+    const turn = state.turns[state.turns.length - 1];
+    if (!turn?.done || turn.id !== toSpeak.current) return;
+    toSpeak.current = null;
+    if (!readAloud) return;
+    const said = spokenReply(turn, state.activePreview);
+    const reply = turn.blocks.map((block) => (block.kind === "text" ? block.text : "")).join(" ");
+    if (said) speak(said, speechLang(reply));
+  }, [state.turns, state.activePreview, readAloud]);
+
+  // The browser goes on speaking after a reload or a page change unless it is told to stop.
+  useEffect(() => {
+    window.addEventListener("pagehide", stopSpeaking);
+    return () => {
+      window.removeEventListener("pagehide", stopSpeaking);
+      stopSpeaking();
+    };
+  }, []);
+
+  const toggleReadAloud = () => {
+    if (readAloud) stopSpeaking();
+    saveReadAloud(!readAloud);
+    setReadAloud(!readAloud);
+  };
+
   const send = useCallback(
     (text: string) => {
       if (state.busy) return;
+      stopSpeaking();
       const controller = new AbortController();
       abortRef.current = controller;
-      dispatch({ type: "send", text, turnId: crypto.randomUUID() });
+      const turnId = crypto.randomUUID();
+      toSpeak.current = turnId;
+      dispatch({ type: "send", text, turnId });
       void sendToGenie(state.conversationId, text, dispatch, controller.signal);
     },
     [state.busy, state.conversationId],
@@ -119,6 +151,7 @@ export function Chat() {
 
   const newChat = () => {
     abortRef.current?.abort();
+    stopSpeaking();
     dispatch({ type: "reset" });
     api.orders(10).then((orders) => setUsual(usualFrom(orders)), () => undefined);
     inputRef.current?.focus();
@@ -288,7 +321,13 @@ export function Chat() {
             )}
             <div ref={endRef} />
           </div>
-          <Composer ref={inputRef} busy={state.busy} onSend={send} />
+          <Composer
+            ref={inputRef}
+            busy={state.busy}
+            onSend={send}
+            readAloud={readAloud}
+            onToggleReadAloud={speechSupported() ? toggleReadAloud : undefined}
+          />
         </main>
 
         <div className={`cart-wrap ${cartOpen ? "open" : ""}`} onClick={() => setCartOpen(false)}>
