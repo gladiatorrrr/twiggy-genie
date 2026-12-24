@@ -387,3 +387,22 @@ Tool: Claude Code (Claude Opus 5.5). The AI does not make commits; I review and 
   - Mutation check: with the code path off, 8 chat tests fail.
   - No live model calls (paid key).
 - **I reviewed/changed:** _to be filled in by me after review_
+
+### C39: looking is not ordering, and only visible dishes are added
+- **Asked:** code decides whether Genie may call `add_to_cart`: only with order intent in the
+  user's message, and only for a dish shown as a card or named by the user. Tests for each part,
+  a full eval, and before/after in the docs.
+- **AI generated:** `genie/adding.py`, migration 0007, the wiring in `agent.py`, the prompt change,
+  the scorer change, trap 107, the tests, and C39.
+- **AI choices to check:**
+  - "Chicken biryani for two" counts as an order: it says what and how many.
+  - "Egg fried rice please" does not: it has no order word and no quantity.
+  - A hidden dish that shares its name with a visible card needs its id or restaurant.
+  - 17 user messages in older chat tests were reworded, because they ordered nothing.
+- **How it was checked:**
+  - Backend 887 tests, scripted model only, and 4 mutation checks.
+  - "Before" numbers come from replaying saved runs, with no model calls.
+  - Live: 39 of 40 sample intents, 7 of 7 traps, 0 violations.
+- **Follow-up I approved:** the scorer wants a second check only over ₹2,000 or the budget, and #104
+  orders 12 biryanis. #106 was not the detector, so the detector did not change.
+- **I reviewed/changed:** _to be filled in by me after review_

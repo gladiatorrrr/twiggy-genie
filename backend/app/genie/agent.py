@@ -9,6 +9,7 @@ an event for the chat to show.
 
 Decisions made by code, never by the model:
 - place_order runs only if gate.check_place_order allows it;
+- add_to_cart runs only if the user asked to order, for a dish they saw or named (adding.py);
 - a total above the limit or the budget gets a separate question, written by code;
 - allergies and a diet the user states in the chat are read by code (chat_rules.py) and added to
   every safety-checked tool call, and saved to the profile only after an explicit "save it".
@@ -28,6 +29,7 @@ from anyio import CancelScope, to_thread
 from app.config import settings
 from app.db import SessionLocal
 from app.genie import gate, grounding, shaping, store, total_limit
+from app.genie.adding import CARDS, Adding
 from app.genie.chat_rules import CHECKED_TOOLS, ChatRules, is_save_yes
 from app.genie.llm import LLM, Completion, LLMUnavailable, TextDelta, parse_arguments
 from app.genie.mcp_client import MCPTools
@@ -132,6 +134,10 @@ class Usage:
 
 AUTO_PREVIEW_TEXT = (
     "\n\nHere is your order preview. Reply yes to place it, or tell me what to change."
+)
+HIDDEN_NOTE = (
+    " The user sees only the first {shown} of these {count} dishes, up to {last}: never name or "
+    "add a later one; search with narrower filters instead."
 )
 NOT_HERE = (
     "Not run: {message} Do not search again in this turn. Answer the user now: say it is not "
@@ -303,9 +309,18 @@ class Genie:
                         {"role": "user", "content": message},
                     ]
                     schemas = await tools.tool_schemas()
+                    replies = [m["content"] for m in start.history if m["role"] == "assistant"]
+                    adding = Adding(
+                        message, await catalog(),
+                        last_reply=replies[-1] if replies else "",
+                        earlier=[m["content"] for m in start.history if m["role"] == "user"],
+                        shown=dict(start.cards_shown or {}),
+                        cart={} if cart_error else cart,
+                        past_orders=start.past_orders,
+                    )  # fmt: skip
                     async for event in self._loop(
                         tools, messages, schemas, deadline, usage, said, turn, message,
-                        lambda: pending, remember, cid, rules, profile,
+                        lambda: pending, remember, cid, rules, profile, adding,
                     ):  # fmt: skip
                         yield event
                     async for event in self._auto_preview(
@@ -358,7 +373,7 @@ class Genie:
     async def _loop(
         self, tools: MCPTools, messages, schemas, deadline, usage: Usage, said: list[str],
         turn: int, message: str, current_pending, remember, cid: uuid.UUID, rules: ChatRules,
-        profile: Profile,
+        profile: Profile, adding: Adding,
     ) -> AsyncIterator[Event]:  # fmt: skip
         for _ in range(settings.genie_max_llm_calls):
             if time.monotonic() > deadline - 5:
@@ -391,7 +406,7 @@ class Genie:
             for call in completion.tool_calls:
                 async for event in self._tool(
                     tools, call, usage, turn, message, current_pending, remember, cid, messages,
-                    deadline, rules,
+                    deadline, rules, adding,
                 ):  # fmt: skip
                     yield event
             if said and not said[-1].endswith(("\n", " ")):
@@ -552,7 +567,7 @@ class Genie:
     async def _tool(
         self, tools: MCPTools, call, usage: Usage, turn: int, message: str, current_pending,
         remember, cid: uuid.UUID, messages: list[dict[str, Any]], deadline: float,
-        rules: ChatRules,
+        rules: ChatRules, adding: Adding,
     ) -> AsyncIterator[Event]:  # fmt: skip
         def answer(content: str) -> None:
             messages.append({"role": "tool", "tool_call_id": call.id, "content": content})
@@ -602,6 +617,10 @@ class Genie:
         elif call.name == "place_order":
             blocked = gate.check_place_order(arguments, current_pending(), turn, message)
         code = None
+        if not blocked and call.name == "add_to_cart":  # did they ask, and can they see it? (C39)
+            dish = await db(store.dish_facts, str(arguments.get("dish_id", "")))
+            if refused := adding.refusal(arguments, dish):
+                code, blocked = refused
         if not blocked and rules.max_total:  # the total the user stated in the chat (C29)
             blocked = await total_limit.check(call.name, arguments, rules, tools,
                                               current_pending(), db)  # fmt: skip
@@ -622,7 +641,13 @@ class Genie:
             "id": trace_id, "name": call.name, "ok": not is_error, "summary": summary,
             "code": data.get("code") if is_error else None,
         })  # fmt: skip
-        answer(shaping.for_model(call.name, data, is_error))
+        offered = [] if is_error else grounding.found_dishes(
+            call.name, shaping.for_tool(call.name, data))  # fmt: skip
+        note = ""
+        if len(offered) > CARDS:
+            last = offered[CARDS - 1]["id"]
+            note = HIDDEN_NOTE.format(shown=CARDS, count=len(offered), last=last)
+        answer(shaping.for_model(call.name, data, is_error, note))
         if same is not None and not is_error:
             usage.searches[same] = trace_id
         if call.name == "search_restaurants" and not is_error:
@@ -633,8 +658,10 @@ class Genie:
             elif usage.empty_searches >= 2:
                 usage.stop_searching = NOTHING_TWICE
         if not is_error and call.name in RESULT_TOOLS:
-            if found := grounding.found_dishes(call.name, shaping.for_tool(call.name, data)):
-                usage.found = found
+            if offered:
+                usage.found = offered
+                adding.show(offered)
+                await db(store.save_cards_shown, cid, adding.shown)
             # For the web app's cards: exactly the cleaned data the model was given, nothing more.
             yield Event("results", {"id": trace_id, "tool": call.name,
                                     "data": shaping.for_tool(call.name, data)})  # fmt: skip
@@ -644,6 +671,7 @@ class Genie:
                 await remember(None)
             return
         if call.name in ("add_to_cart", "view_cart"):
+            adding.cart = data
             if call.name == "add_to_cart":
                 usage.cart_changed = True
                 if current_pending() is not None:

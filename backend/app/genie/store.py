@@ -36,6 +36,7 @@ class TurnStart:
     user_id: uuid.UUID | None = None
     chat_rules: dict[str, Any] | None = None  # see genie/chat_rules.py
     profile_seen: dict[str, Any] | None = None  # the profile the last turn ran with
+    cards_shown: dict[str, str] | None = None  # dish id -> name (genie/adding.py)
 
 
 def check_rate_limit(db: Session, user_id: uuid.UUID, now: datetime) -> None:
@@ -113,6 +114,7 @@ def start_turn(
         user_id,
         conversation.chat_rules,
         conversation.profile_seen,
+        conversation.cards_shown,
     )
 
 
@@ -204,6 +206,15 @@ def save_profile_seen(db: Session, conversation_id: uuid.UUID, profile: dict[str
     db.commit()
 
 
+def save_cards_shown(db: Session, conversation_id: uuid.UUID, cards: dict[str, str]) -> None:
+    db.execute(
+        update(GenieConversation)
+        .where(GenieConversation.id == conversation_id)
+        .values(cards_shown=cards)
+    )
+    db.commit()
+
+
 def save_chat_rules(db: Session, conversation_id: uuid.UUID, rules: dict[str, Any]) -> None:
     db.execute(
         update(GenieConversation)
@@ -224,12 +235,14 @@ def save_allergies_to_profile(db: Session, user_id: uuid.UUID, allergies: list[s
 
 
 def dish_facts(db: Session, dish_id: str) -> dict[str, Any] | None:
-    """A dish's id, name, price and restaurant, for the chat's total limit. Catalog data only."""
+    """A dish's id, name, price and restaurant, for the checks before
+    add_to_cart. Catalog data only."""
     dish = db.get(Dish, ids.dish_id(dish_id))
     if dish is None:
         return None
     return {"id": dish.id, "name": dish.display_name, "price": dish.price,
-            "restaurant_id": dish.restaurant_id}  # fmt: skip
+            "restaurant_id": dish.restaurant_id,
+            "restaurant": db.get_one(Restaurant, dish.restaurant_id).name}  # fmt: skip
 
 
 def dish_names(db: Session) -> list[str]:

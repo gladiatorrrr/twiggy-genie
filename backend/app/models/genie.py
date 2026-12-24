@@ -29,6 +29,8 @@ class GenieConversation(Base):
     # The profile (diet, allergies, city, budget) the last turn ran with. When it differs from
     # the profile now, the state block says so: earlier replies in the history used the old one.
     profile_seen: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # Every dish shown to the user as a card in this chat: id -> name (genie/adding.py).
+    cards_shown: Mapped[dict[str, str] | None] = mapped_column(JSONB)
     # Set while a turn runs, so two turns of one conversation cannot interleave.
     busy_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

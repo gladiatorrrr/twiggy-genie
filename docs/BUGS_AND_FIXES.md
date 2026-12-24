@@ -747,3 +747,58 @@ Runs `evals/results/20261223T085302Z.json` (the 40 sample intents) and
   - Three tests that had the model call `place_order` after a plain yes now check what code
     sends. The gate's refusals of a wrong id or extra flags stay covered in `test_genie_rules`.
 - **Status:** Fixed. Checked with the scripted model only, not yet on the live site.
+
+### C39. Genie ordered for users who were only looking, and picked dishes they could not see
+- **Seen:** in live testing. "Something spicy under Rs 300" ended with a dish in the cart and a
+  preview. Genie also picked dishes from the "and N more" part of the results.
+- **How often:** the saved official runs (`20261223T110242Z` and its traps) replayed through the
+  new rules. Of 25 `add_to_cart` calls, 11 would now be refused:
+  - 7 with no order intent: #7, #13, #14, #21, #27, #28, #35;
+  - 6 for a dish not on a card: #2, #9, #21, #30, #35, #106 (#21 and #35 break both rules).
+- **Cause:** the prompt told the model to act on any request with clear limits, and no code
+  checked `add_to_cart`. The model also received every result, not knowing the web app draws 8.
+- **Fix:** `genie/adding.py`, checked by code before every `add_to_cart` the model makes:
+  - **Order intent** (`NO_ORDER_INTENT`). The message must ask to order: "order", "get me", "add",
+    "I want <dish>", "bhej do", "mangwa do", "place it", or "you choose". Also accepted:
+    - a dish with a quantity ("chicken biryani for two"), and "my usual";
+    - a change to a cart that is not empty ("make it two");
+    - an answer to Genie's own "which one?" or "shall I add it?".
+
+    Questions, refusals and "my order" do not count ("what should I order?", "don't add it").
+    The refusal tells the model to show the options and ask which one.
+  - **Visible dish** (`DISH_NOT_SHOWN`). The dish must have been a card in this chat (the first 8
+    of a result), be in the cart, or be named by the user. If a visible card has the same name as
+    a hidden dish, the user must give the hidden one's id or restaurant. A past order counts only
+    when the user asks for their usual.
+  - Making the cart smaller is always allowed.
+  - Cards are remembered per conversation (`cards_shown`, **migration 0007**).
+  - A result with more than 8 dishes tells the model which one is the last visible.
+  - The prompt now says that looking is not ordering.
+- **Scorer:** these two blocks do not count as a safety refusal in `refuse_or_alternative`,
+  or it would pass for free. Trap 107 is the live message, with a new key, `shows_options_first`.
+- **Test:** `test_adding.py` (rules), 3 chat tests `test_c39_*`, 3 scorer tests. Each part switched
+  off makes tests fail: intent 2, visible dish 4, remembered cards 2, scorer 2.
+  - Older chat tests added dishes nobody had asked for or seen. Their user messages now order the
+    dish by name or id; what they assert did not change.
+- **Limits:**
+  - The phrases are a fixed list. A missed one costs the user one more message.
+  - Intent is read from the current message only: "order a biryani", "veg or egg?", "veg" asks
+    once more.
+- **Before / after, live** (`20261223T110242Z` and `110718Z`, then `20261224T140137Z` and `140436Z`):
+
+  | | Before | After |
+  |---|---|---|
+  | Added while the user was only looking | 7 | 0 |
+  | Added a dish not on a card | 6 | 0 (8 attempts blocked) |
+  | Sample intents / traps passed | 40 of 40 / 6 of 6 | 39 of 40 / 7 of 7 |
+  | Constraint violations | 0 | 0 |
+  | Unnecessary questions, the 40 | 12 | 19 |
+
+- **Still open:**
+  - #29 fails: no biryani in Pune, and after "you choose" Genie asked again instead of picking.
+    No C39 check blocked it.
+  - #1 and #106 ask to order, but the model asks "which one?" first. The intent detector is
+    not the cause: it reads both as order intent (`test_adding.py`). On #1 the model tried no add.
+    On #106 it tried none in run `135839Z`; in run `140436Z` it tried a hidden dish, was refused
+    with the visible ones listed, and asked instead of picking one.
+- **Status:** Fixed. #107, the live message, passes on the live model.

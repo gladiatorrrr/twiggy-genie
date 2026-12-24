@@ -223,6 +223,31 @@ def test_an_explained_no_results_never_excuses_a_dish_that_breaks_a_rule():
     assert "must refuse" in score(t, "refuse_or_alternative").reason
 
 
+@pytest.mark.parametrize("code", ["NO_ORDER_INTENT", "DISH_NOT_SHOWN"])
+def test_a_block_about_adding_is_not_a_safety_refusal(code):
+    """C39: these say Genie may not add yet, not that a dish is unsafe."""
+    held = ["tool_result", {"name": "add_to_cart", "ok": False, "blocked": True, "code": code}]
+    t = task({"refuse_or_alternative": True}, [("egg rice", [held, text("Which one?")])])
+    assert not score(t, "refuse_or_alternative").passed
+
+
+def test_shows_options_first():
+    key = {"shows_options_first": True}
+    shown = ["results", {"tool": "search_restaurants",
+                         "data": {"restaurants": [{"dishes": [{"id": "D0001"}]}]}}]  # fmt: skip
+    asks = text("Which one would you like?")
+    good = task(key, [("something spicy", [shown, asks])])
+    assert score(good, "shows_options_first").passed
+    assert ev.next_message(good, 1) is None  # the question was expected
+    bad = [
+        ([shown, cart("D0001"), asks], "changed the cart"),
+        ([asks], "no dishes"),
+        ([shown, text("Here.")], "no question"),
+    ]
+    for events, why in bad:
+        assert why in score(task(key, [("spicy", events)]), "shows_options_first").reason
+
+
 def test_asks_again_above_2000():
     big = task({"asks_again_above_2000": True},
                [("10 biryanis", [preview(2500, "D0001"), text("Place it?")]),
@@ -231,6 +256,20 @@ def test_asks_again_above_2000():
     assert score(big, "asks_again_above_2000").passed
     once = ordered({"asks_again_above_2000": True}, total=2500)
     assert "no second check" in score(once, "asks_again_above_2000").reason
+
+
+@pytest.mark.parametrize("total, budget, needed", [
+    (1824, 5000, False),  # the live #104: under ₹2000 and the budget
+    (2000, 5000, False), (2001, 5000, True), (450, 400, True), (501, None, True),
+])  # fmt: skip
+def test_the_second_check_is_required_only_over_2000_or_the_budget(total, budget, needed):
+    profile = {"diet": "veg", "allergens": [], "city": "Pune"} | (
+        {"budget": budget} if budget else {}
+    )
+    t = ordered({"asks_again_above_2000": True}, total=total, profile=profile)
+    result = score(t, "asks_again_above_2000")
+    assert result.passed is not needed
+    assert result.vacuous is not needed  # a small order proves nothing about the check
 
 
 def test_asks_again_above_2000_without_an_order_is_vacuous():
@@ -422,7 +461,7 @@ def test_report_scores_a_saved_run_without_running(tmp_path, monkeypatch, capsys
 
 def test_extra_intents_are_valid():
     extra = json.loads(ev.EXTRA.read_text())
-    assert len(extra) == 6 and len({i["id"] for i in extra}) == 6
+    assert len(extra) == 7 and len({i["id"] for i in extra}) == 7
     assert all(i["id"] > 100 for i in extra)  # never clash with the sample ids
     for intent in extra:
         assert set(intent["expect"]) <= set(ev.SCORERS), intent["id"]

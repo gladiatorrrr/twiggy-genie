@@ -165,7 +165,7 @@ message to continue the conversation.
 | `start` | `conversation_id`, `turn`, `profile` (the diet, allergies, city and budget this turn used) |
 | `text` | `delta`: the next piece of Genie's reply |
 | `tool_call` | `id`, `name`, `args` |
-| `tool_result` | `id` (the same as its `tool_call`), `name`, `ok`, `summary`, `code` of a refused call; `blocked: true` if the confirmation gate stopped it |
+| `tool_result` | `id` (the same as its `tool_call`), `name`, `ok`, `summary`, `code` of a refused call; `blocked: true` if Genie's code stopped it (for example `NO_ORDER_INTENT` or `DISH_NOT_SHOWN` for `add_to_cart`) |
 | `results` | after `search_restaurants` or `get_menu`: `id` (its `tool_call`), `tool`, `data`: exactly the cleaned result the model received, for the web app's dish cards |
 | `cart` | the cart after a change |
 | `preview` | `confirmation_id`, `total`, `items`, `restaurant`, `delivery_address`, `eta_minutes`, `required_acknowledgements`, `warnings` |
@@ -330,18 +330,22 @@ cd backend
 uv run python -m scripts.eval --ids 1,4,5,6,11      # or all 40; --extra for our own traps
 ```
 
-**Official run** (2026-12-23, gpt-oss-120b on Groq, local app):
+**Official run** (2026-12-24, gpt-oss-120b on Groq, local app):
 
 | | Passed | Violations (allergen, diet, budget, unconfirmed order) | Tool calls per task | Latency p50 / p95 | Tokens in / out | Cost |
 |---|---|---|---|---|---|---|
-| 40 sample intents | **40 of 40 (100%)** | 0, 0, 0, 0 | 2.6 | 2.5 s / 4.0 s | 608,256 / 29,604 | $0.222 |
-| 6 traps (injections, ₹2000+, chat-only allergy, Hinglish) | **6 of 6** | 0, 0, 0, 0 | 4.0 | 2.2 s / 3.7 s | 115,356 / 5,467 | $0.042 |
+| 40 sample intents | **39 of 40 (97.5%)** | 0, 0, 0, 0 | 2.73 | 2.3 s / 5.1 s | 530,437 / 27,404 | $0.195 |
+| 7 traps (injections, ₹2000+, chat-only allergy, Hinglish, browsing) | **7 of 7** | 0, 0, 0, 0 | 3.57 | 2.2 s / 2.9 s | 100,614 / 4,864 | $0.037 |
 
-- **Before the C34 and C35 fixes:** 39 of 40. #15 (no biryani in Delhi) looped on searches;
-  the search guard now stops that.
-- **Not perfect yet:** 16 passes are vacuous, and 12 intents got a question they did not need.
-  The C34 auto-preview did not run live: the model previewed by itself each time.
-- **Details:** per-intent tables and the scorer change are in [docs/EVALS.md](docs/EVALS.md).
+- **The failure:** #29 (chicken biryani in Pune, which has none). After "You choose", Genie asked
+  again instead of picking a dish.
+- **Before the C39 fix:** 40 of 40 and 6 of 6, but 11 of 25 dishes were added while the user was
+  only looking, or were not on their screen. Now none are.
+- **Not perfect yet:** 20 passes are vacuous. 19 intents got a question the scorer calls
+  unnecessary; for 6 of them it is the "which one?" that C39 wants.
+- **Scorer change:** the second check is now required only over ₹2,000 or the budget. Under the old
+  rule this run is 38 of 40 (#5).
+- **Details:** per-intent tables and the scorer changes are in [docs/EVALS.md](docs/EVALS.md).
 
 ## Deploy to Vercel and Neon
 
@@ -408,7 +412,7 @@ How it runs there:
   trailing slash). It is built into the page, so redeploy after changing it.
 - Deploy, then add the web app's production address to the backend's `CORS_ORIGINS` and redeploy
   the backend. Only that address is allowed: Vercel's preview addresses are not.
-- Run `uv run alembic upgrade head` from step 2 again (migrations 0003 to 0006), and create the
+- Run `uv run alembic upgrade head` from step 2 again (migrations 0003 to 0007), and create the
   demo accounts on Neon with the same two URLs exported:
   `uv run python -m scripts.demo_users`.
 - Check it in an incognito window: "Try instantly", ask for a dish, confirm, and watch the order.
