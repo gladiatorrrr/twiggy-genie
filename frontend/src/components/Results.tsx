@@ -1,15 +1,29 @@
-import { Ban, Clock, Plus, ShieldCheck, Store } from "lucide-react";
+import { Ban, Clock, Plus, ShieldCheck, Sparkles, Store } from "lucide-react";
+import { useId, useState } from "react";
 
 import { rupees } from "../lib/format";
 import { addMessage, ALLERGEN_NOTE, type BlockedView, type DishView, type RestaurantView, type ResultsView } from "../lib/results";
 import { AllergenTags, CuisineTile, FoodLegend, FoodMark, Rating, Spice } from "./Food";
 
+interface DishCardProps {
+  dish: DishView;
+  busy: boolean;
+  onSend: (text: string) => void;
+  /** Genie added or previewed this dish in the same turn. */
+  picked?: boolean;
+}
+
 /** A dish Genie found. "Add" only sends a chat message; Genie and Twiggy's checks still decide. */
-export function DishCard({ dish, busy, onSend }: { dish: DishView; busy: boolean; onSend: (text: string) => void }) {
+export function DishCard({ dish, busy, onSend, picked = false }: DishCardProps) {
   return (
     <article className="dish-card" aria-label={dish.name}>
       <CuisineTile cuisine={dish.cuisine} />
       <div className="dish-body">
+        {picked && (
+          <span className="pill pill-pick">
+            <Sparkles size={12} aria-hidden="true" /> Genie's pick
+          </span>
+        )}
         <div className="dish-title">
           <FoodMark type={dish.vegType} size={16} />
           <h4>{dish.name}</h4>
@@ -79,11 +93,24 @@ export function BlockedDish({ dish }: { dish: BlockedView }) {
 
 const MAX_DISHES = 8;
 
-/** What a search or menu returned, as cards. */
-export function ResultsBlock({ results, busy, onSend }: { results: ResultsView; busy: boolean; onSend: (text: string) => void }) {
+interface ResultsBlockProps {
+  results: ResultsView;
+  busy: boolean;
+  onSend: (text: string) => void;
+  /** Ids of the dishes Genie added or previewed in this turn (pickedDishes). */
+  picks?: string[];
+}
+
+/** What a search or menu returned, as cards: Genie's pick first, then the order they came in. */
+export function ResultsBlock({ results, busy, onSend, picks = [] }: ResultsBlockProps) {
+  const [expanded, setExpanded] = useState(false);
+  const gridId = useId();
   const { dishes, restaurants, blocked, hiddenUnsafe, noResults } = results;
   const menu = results.tool === "get_menu";
   if (!dishes.length && !blocked.length && !restaurants.length && !hiddenUnsafe && !noResults) return null;
+  const isPick = (dish: DishView) => picks.includes(dish.id);
+  const ordered = [...dishes.filter(isPick), ...dishes.filter((dish) => !isPick(dish))];
+  const hidden = ordered.length - MAX_DISHES;
   return (
     <section className="results" aria-label={menu ? "Menu" : "Search results"}>
       {menu && restaurants[0] && <RestaurantCard restaurant={restaurants[0]} />}
@@ -97,14 +124,22 @@ export function ResultsBlock({ results, busy, onSend }: { results: ResultsView; 
         </div>
       )}
       {dishes.length > 0 && (
-        <div className="dish-grid">
-          {dishes.slice(0, MAX_DISHES).map((dish) => (
-            <DishCard key={dish.id} dish={dish} busy={busy} onSend={onSend} />
+        <div className="dish-grid" id={gridId}>
+          {(expanded ? ordered : ordered.slice(0, MAX_DISHES)).map((dish) => (
+            <DishCard key={dish.id} dish={dish} busy={busy} onSend={onSend} picked={isPick(dish)} />
           ))}
         </div>
       )}
-      {dishes.length > MAX_DISHES && (
-        <p className="muted small">and {dishes.length - MAX_DISHES} more: ask Genie to narrow it down.</p>
+      {hidden > 0 && (
+        <button
+          type="button"
+          className="button small show-more"
+          aria-expanded={expanded}
+          aria-controls={gridId}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? "Show fewer" : `Show ${hidden} more`}
+        </button>
       )}
       {noResults && (
         <p className="note note-info">Nothing matched. Removing one of these would help: {noResults.join(", ")}.</p>

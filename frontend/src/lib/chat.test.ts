@@ -5,6 +5,7 @@ import {
   chatReducer,
   describeRules,
   initialChat,
+  pickedDishes,
   profileDiffers,
   shortArgs,
   type Action,
@@ -229,3 +230,23 @@ describe("why Genie could not answer", () => {
   });
 });
 
+describe("pickedDishes", () => {
+  const add = (id: string, args: object, result: object = { ok: true }) => [
+    ev("tool_call", { id, name: "add_to_cart", args }),
+    ev("tool_result", { id, name: "add_to_cart", ...result }),
+  ];
+  const picks = (...actions: Action[]) => pickedDishes(run(send(), ...actions).turns.at(-1)!);
+
+  it("is what Genie added or previewed in the turn", () => {
+    expect(picks(...add("1.1", { dish_id: "D1216", quantity: 1 }))).toEqual(["D1216"]);
+    expect(picks(ev("preview", PREVIEW))).toEqual(["D0001"]);
+    expect(picks(...add("1.1", { dish_id: "D0001" }), ev("preview", PREVIEW))).toEqual(["D0001"]);
+  });
+
+  it("leaves out a refused add, a removed dish, a search, and earlier turns", () => {
+    expect(picks(...add("1.1", { dish_id: "D1216" }, { ok: false, blocked: true, code: "DISH_NOT_SHOWN" }))).toEqual([]);
+    expect(picks(...add("1.1", { dish_id: "D1216" }), ...add("1.2", { dish_id: "D1216", quantity: 0, mode: "set" }))).toEqual([]);
+    expect(picks(ev("tool_call", { id: "1.1", name: "search_restaurants", args: { query: "dosa" } }))).toEqual([]);
+    expect(picks(...add("1.1", { dish_id: "D1216" }), ev("done", {}), send("thanks"))).toEqual([]);
+  });
+});

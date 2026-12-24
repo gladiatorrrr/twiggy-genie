@@ -1510,6 +1510,20 @@ textarea {
   background: var(--error-50);
   color: var(--error);
 }
+.pill-pick {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  justify-self: start;
+  gap: 4px;
+  margin-bottom: 4px;
+  background: var(--turmeric-50);
+  color: var(--turmeric-700);
+}
+.button.show-more {
+  justify-self: start;
+  margin-top: 8px;
+}
 .blocked {
   border-radius: 12px;
   background: var(--sunken);

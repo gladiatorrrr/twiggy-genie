@@ -15,6 +15,7 @@ import {
   chatReducer,
   describeRules,
   initialChat,
+  pickedDishes,
   type Block,
   type ChatState,
   type Turn,
@@ -138,7 +139,7 @@ export function Chat() {
       case "tools":
         return <ToolTrace key={index} tools={block.tools} running={!turn.done} />;
       case "results":
-        return <ResultsBlock key={index} results={block.results} busy={state.busy} onSend={send} />;
+        return <ResultsBlock key={index} results={block.results} picks={pickedDishes(turn)} busy={state.busy} onSend={send} />;
       case "preview":
         return (
           <PreviewCard

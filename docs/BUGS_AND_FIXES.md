@@ -802,3 +802,23 @@ Runs `evals/results/20261223T085302Z.json` (the 40 sample intents) and
     On #106 it tried none in run `135839Z`; in run `140436Z` it tried a hidden dish, was refused
     with the visible ones listed, and asked instead of picking one.
 - **Status:** Fixed. #107, the live message, passes on the live model.
+
+### C40. Genie's dish was not on any visible card, and "N more" led nowhere
+- **Seen:** on the live site. Genie added Kadai Paneer (Combo) [D1216] from Chaat House 49, but no
+  visible card showed it.
+- **Cause:** the web app drew the first 8 dishes, then only the text "and N more: ask Genie to
+  narrow it down." The user could not open the rest, and nothing marked the dish Genie took.
+- **Fix:** in the web app only (`Results.tsx`, and `pickedDishes` in `chat.ts`).
+  - A dish from these results that Genie added or previewed in the same turn is the first card,
+    labelled "Genie's pick". It is read from the tool trace and the preview, never from Genie's
+    text. A refused add, or a dish added and then removed, is not a pick.
+  - "Show N more" is a button that shows the other cards, then says "Show fewer". It works with
+    the keyboard and sets `aria-expanded`.
+  - The other cards keep their order, and the first view is still 8 cards.
+- **With C39:** C39 stops Genie from picking a hidden dish by itself. This entry covers the picks
+  C39 allows, such as a hidden dish the user named, and shows the user every result.
+- **Limit:** the backend does not know that "Show N more" was clicked. "Add" on those cards works,
+  because it sends the dish id, but "you choose" still picks from the first 8.
+- **Test:** 5 in `Results.test.tsx`, 2 in `chat.test.ts`, and a mocked browser test on desktop and
+  mobile.
+- **Status:** Fixed. Not yet checked on the live site.

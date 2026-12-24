@@ -24,6 +24,27 @@ test("landing page", async ({ page }, info) => {
   await save(page, "landing", info.project.name);
 });
 
+test("results: Genie's pick is first and Show more works with the keyboard", async ({ page }) => {
+  await mockBackend(page, { signedIn: true });
+  await page.goto("/chat");
+  await ask(page, "Fried rice, you choose");
+  const results = page.getByRole("region", { name: "Search results" });
+  const cards = results.getByRole("article");
+  await expect(cards).toHaveCount(8);
+  await expect(cards.first()).toHaveAccessibleName("Egg Fried Rice (Special)");
+  await expect(cards.first().getByText("Genie's pick")).toBeVisible();
+  await expect(results.getByText("Genie's pick")).toHaveCount(1);
+
+  await results.getByRole("button", { name: "Show 1 more" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(cards).toHaveCount(9);
+  const fewer = results.getByRole("button", { name: "Show fewer" });
+  await expect(fewer).toBeFocused();
+  await expect(fewer).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Space");
+  await expect(cards).toHaveCount(8);
+});
+
 test("chat: results, menu, cart, checkout, second check and tracking", async ({ page }, info) => {
   const mobile = info.project.name === "mobile";
   await mockBackend(page, { signedIn: true });

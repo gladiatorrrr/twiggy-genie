@@ -56,6 +56,70 @@ describe("ResultsBlock", () => {
   });
 });
 
+describe("Genie's pick and Show more", () => {
+  const dishes = (count: number) =>
+    toResults("search_restaurants", {
+      restaurants: [
+        {
+          id: "R049",
+          name: "Chaat House 49",
+          cuisine: "Street Food",
+          dishes: Array.from({ length: count }, (_, i) => ({ id: `D${i + 1}`, name: `Dish ${i + 1}`, veg_type: "veg", price: 100 })),
+        },
+      ],
+    });
+  const names = () => screen.getAllByRole("article").map((card) => card.getAttribute("aria-label"));
+  const numbered = (...numbers: number[]) => numbers.map((n) => `Dish ${n}`);
+  const show = (count: number, picks?: string[]) =>
+    render(<ResultsBlock results={dishes(count)} picks={picks} busy={false} onSend={() => undefined} />);
+
+  it("shows a pick from outside the first 8 first, labelled, and keeps the order of the others", () => {
+    show(13, ["D11"]);
+    expect(names()).toEqual(numbered(11, 1, 2, 3, 4, 5, 6, 7));
+    expect(screen.getAllByText("Genie's pick")).toHaveLength(1);
+    expect(within(screen.getByRole("article", { name: "Dish 11" })).getByText("Genie's pick")).toBeInTheDocument();
+  });
+
+  it("the button shows the rest and hides them again", async () => {
+    show(13, ["D11"]);
+    const button = screen.getByRole("button", { name: "Show 5 more" });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(button);
+    expect(names()).toEqual(numbered(11, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13));
+    expect(button).toHaveTextContent("Show fewer");
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(button);
+    expect(names()).toHaveLength(8);
+    expect(button).toHaveTextContent("Show 5 more");
+  });
+
+  it("the button works with the keyboard and keeps the focus", async () => {
+    show(9);
+    const button = screen.getByRole("button", { name: "Show 1 more" });
+    while (document.activeElement !== button) await userEvent.tab();
+    await userEvent.keyboard("{Enter}");
+    expect(names()).toHaveLength(9);
+    expect(button).toHaveFocus();
+    await userEvent.keyboard(" ");
+    expect(names()).toHaveLength(8);
+  });
+
+  it("has no button with 8 dishes or fewer", () => {
+    show(8);
+    expect(names()).toHaveLength(8);
+    expect(screen.queryByRole("button", { name: /^Show/ })).toBeNull();
+  });
+
+  it("labels nothing without a pick, or when the pick is not in these results", () => {
+    const { unmount } = show(9);
+    expect(screen.queryByText("Genie's pick")).toBeNull();
+    unmount();
+    show(9, ["D999"]);
+    expect(screen.queryByText("Genie's pick")).toBeNull();
+    expect(names()).toEqual(numbered(1, 2, 3, 4, 5, 6, 7, 8));
+  });
+});
+
 it("an unknown food type gets the non-veg mark, never veg", () => {
   render(<FoodMark type="mystery" />);
   expect(screen.getByRole("img", { name: "Non-veg" })).toBeInTheDocument();

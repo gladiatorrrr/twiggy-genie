@@ -53,6 +53,12 @@ function turnFor(message: string, n: number): Ev[] {
     ...extra,
   ];
   const m = message.toLowerCase();
+  if (m.includes("you choose")) { // Genie adds the 9th of 9 dishes: not one of the first 8 cards
+    return [start, ...tool(`${n}.1`, "search_restaurants", { query: "fried rice", limit: 4 }, "3 restaurants, 9 dishes",
+      [["results", { id: `${n}.1`, tool: "search_restaurants", data: fixtures.search }]]),
+      ...tool(`${n}.2`, "add_to_cart", { dish_id: "D1664", quantity: 1 }, "1 items, total ₹286"),
+      ["text", { delta: "I added the **Egg Fried Rice (Special)**." }], ["done", meta(3000)]];
+  }
   if (m.includes("fried rice")) {
     return [start, ...tool(`${n}.1`, "search_restaurants", { query: "fried rice", sort: "rating", limit: 4 }, "3 restaurants, 9 dishes",
       [["results", { id: `${n}.1`, tool: "search_restaurants", data: fixtures.search }]]),

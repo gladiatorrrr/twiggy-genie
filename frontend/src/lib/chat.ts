@@ -310,6 +310,32 @@ export function chatReducer(state: ChatState, action: Action): ChatState {
   }
 }
 
+/**
+ * The dishes Genie added to the cart or previewed in this turn, for the "Genie's pick" label.
+ * Read from the tool trace and the preview, never from Genie's text. A refused add, or a dish
+ * added and then removed, is not a pick.
+ */
+export function pickedDishes(turn: Turn): string[] {
+  const picks = new Set<string>();
+  for (const block of turn.blocks) {
+    if (block.kind === "tools") {
+      for (const tool of block.tools) {
+        const args = tool.args as { dish_id?: unknown; quantity?: unknown } | null | undefined;
+        if (tool.name !== "add_to_cart" || tool.status !== "ok" || typeof args?.dish_id !== "string") continue;
+        const id = args.dish_id.trim().toUpperCase();
+        if (args.quantity === 0) picks.delete(id);
+        else picks.add(id);
+      }
+    } else if (block.kind === "preview") {
+      for (const item of block.preview.items) {
+        const id = /\[(D\d+)\]\s*$/.exec(item)?.[1];
+        if (id) picks.add(id);
+      }
+    }
+  }
+  return [...picks];
+}
+
 /** A compact one-line view of a tool's arguments for the trace card. */
 export function shortArgs(args: unknown, max = 90): string {
   if (args === null || args === undefined) return "";
