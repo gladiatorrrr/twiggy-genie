@@ -26,6 +26,7 @@ from typing import Any
 from app.core.allergens import Allergen, clean_text, lookup
 from app.core.diet import Diet
 from app.core.guardrails import Extra, stricter
+from app.core.hinglish import romanize
 from app.genie.consent import words
 
 PUNCTUATION = {",", ".", ";", "!", "?", ":"}
@@ -34,8 +35,8 @@ PUNCTUATION = {",", ".", ";", "!", "?", ":"}
 def tokenize(text: str) -> list[str]:
     """Like consent.words, but punctuation is kept as tokens: "no, egg fried rice" is a "no"
     followed by an order, not "no egg"."""
-    text = text.lower().replace("'", "").replace("\u2019", "")
-    return re.findall(r"[a-z0-9]+|[,.;!?:]", text)
+    text = romanize(text).replace("'", "").replace("\u2019", "")
+    return re.findall(r"[a-z0-9\u0900-\u097f]+|[,.;!?:]", text)
 
 
 # Tools that take extra_allergens and extra_diet. The others do not check dishes.
@@ -52,9 +53,9 @@ STOP = {
     "order", "get", "give", "show", "find", "now", "today", "here", "there", "you", "your",
     "can", "cant", "do", "dont", "we", "our", "us", "will", "would", "should", "be", "no", "not",
     "any", "have", "has", "had", "got", "some", "many", "few", "known", "mujhe", "mere", "meri",
-    "koi", "kuch", "none",
+    "koi", "kuch", "none", "kisi", "cheez", "cheezon", "ke", "isse", "usse", "unse", "bina",
 }  # fmt: skip
-BEFORE_SKIP = {"se", "ki", "ka", "ko", "a", "an", "severe", "mild", "bad", "serious", "food"}
+BEFORE_SKIP = {"se", "ki", "ka", "ko", "ke", "a", "an", "severe", "mild", "bad", "serious", "food"}
 
 # Phrases, as word tuples, that come before an allergen list.
 STRONG_BEFORE = [("allergic", "to"), ("allergic", "from"), ("allergic", "of"), ("allergy", "to"),
@@ -64,10 +65,12 @@ WEAK_BEFORE = [
     ("cant", "eat"), ("cannot", "eat"), ("cant", "have"), ("cannot", "have"), ("dont", "eat"),
     ("do", "not", "eat"), ("never", "eat"), ("cant", "take"), ("cant", "tolerate"),
     ("intolerant", "to"), ("intolerance", "to"), ("sensitive", "to"),
+    ("bina",), ("bagair",),
 ]  # fmt: skip
 # Words that come after the allergen.
 STRONG_AFTER = {"allergy", "allergies", "allergic"}
 WEAK_AFTER = {"free", "intolerant", "intolerance", "nahi", "nahin", "mat"}
+WITHOUT = {"bina", "bagair"}  # "bina peanut ke" or "peanut ke bina"
 # Saying a rule is wrong: what follows is removed from the chat's rules (never from the profile).
 REMOVE_BEFORE = [("not", "allergic", "to"), ("no", "longer", "allergic", "to"),
                  ("can", "eat"), ("can", "have"), ("do", "eat")]  # fmt: skip
@@ -77,7 +80,7 @@ VEG_WORDS = {"vegetarian": Diet.VEG, "veg": Diet.VEG, "veggie": Diet.VEG, "shaka
              "vegan": Diet.VEG, "jain": Diet.JAIN, "eggetarian": Diet.EGGETARIAN}  # fmt: skip
 DIET_STATEMENTS = [
     # "I'm vegetarian", "we are pure veg", "strictly jain", "only veg"
-    re.compile(r"\b(?:i am|im|i m|we are|were|we re|i eat|we eat|strictly|strict|pure|only)\s+"
+    re.compile(r"\b(?:i am|im|i m|we are|were|we re|i eat|we eat|strictly|strict|pure|only|sirf)\s+"
                r"(?:(?:a|an|only|pure|strictly|strict|fully|always)\s+)*"
                r"(vegetarian|veg|veggie|jain|eggetarian|vegan|shakahari)\b"),
     # "veg only", "main veg hoon", "jain hai"
@@ -149,8 +152,10 @@ def read_backward(tokens: list[str], end: int, strong: bool, found: Found) -> No
             if tokens[position] in JOIN:
                 position -= 1
                 continue
+            hindi = tokens[position + 1 : end] == ["se"]  # "til se allergy hai"
+            denied = {"nahi", "nahin"} & set(tokens[end + 1 : end + 2])
             if (strong and tokens[position] not in STOP | PUNCTUATION
-                    and position == end - 1):  # fmt: skip
+                    and (position == end - 1 or (hindi and not denied))):  # fmt: skip
                 found.other.append(tokens[position])  # "sesame allergy"
             return
 
@@ -170,6 +175,15 @@ def scan_message(message: str) -> tuple[Found, Found, Diet | None]:
                 skip_until = read_forward(tokens, position + len(phrase), False, removed)
                 break
         else:
+            if tokens[position] in WITHOUT and position > 0 and tokens[position - 1] == "ke":
+                read_backward(tokens, position, False, added)  # "peanut ke bina doodh wali chai"
+                position += 1
+                continue
+            if matches_at(tokens, position, ("allergy", "hai")):  # "allergy hai moongfali se"
+                after = Found()
+                stop = read_forward(tokens, position + 2, False, after)
+                if tokens[stop : stop + 1] == ["se"]:
+                    added.allergens |= after.allergens
             for phrase, strong in [(p, True) for p in STRONG_BEFORE] + [
                 (p, False) for p in WEAK_BEFORE
             ]:
@@ -210,7 +224,7 @@ def scan_message(message: str) -> tuple[Found, Found, Diet | None]:
 LOWEST_LIMIT = 50  # below this, a number after "under" or "within" is not a price
 _AMOUNT = (
     r"(?:rs\.?|inr|rupees)?\s*(\d{1,6}(?:\.\d+)?)(?![\d.])\s*(k\b)?"
-    r"\s*(?:rs\b|rupees\b|inr\b|/-)?"
+    r"\s*(?:rs\b|rupees\b|rupa(?:ye|y|ya|iye|iya)\b|rupiya\b|inr\b|/-)?"
 )
 # Not money: "under 30 minutes", "within 3 km", "under 5 stars". "each" makes it a dish price.
 _NOT_A_TOTAL = (
@@ -224,7 +238,7 @@ LIMIT_BEFORE = re.compile(
 )
 LIMIT_AFTER = re.compile(
     r"\b" + _AMOUNT + r"\s*(?:ke andar|ke andr|ke under|ke niche|ke neeche|tak|se kam|"
-    r"ka budget|budget)\b"
+    r"ka budget|budget|se (?:zyada|jyada|zyaada|upar) (?:\w+ )?(?:nahi|nahin|na|mat))\b"
 )
 RAISE_TO = [
     re.compile(r"\b(?:up to|upto|till|until)?\s*" + _AMOUNT +
@@ -244,8 +258,28 @@ def _rupees(match: re.Match) -> int | None:
     return int(value) if value >= LOWEST_LIMIT else None
 
 
+_ONES = {"ek": 1, "do": 2, "teen": 3, "char": 4, "chaar": 4, "paanch": 5, "panch": 5, "chhe": 6,
+         "che": 6, "cheh": 6, "saat": 7, "aath": 8, "nau": 9, "dedh": 1.5, "dhai": 2.5,
+         "adhai": 2.5}  # fmt: skip
+_TENS = {"pachas": 50, "pachaas": 50, "pachis": 25, "pacchis": 25, "pachattar": 75,
+         "pachhattar": 75}  # fmt: skip
+HINDI_AMOUNT = re.compile(
+    rf"\b(?:(?P<half>saade|sadhe|saadhe) )?(?:(?P<ones>{'|'.join(_ONES)}|\d{{1,2}}(?:\.\d)?) )?"
+    rf"(?P<unit>sau|hazaar|hazar)(?: (?P<tens>{'|'.join(_TENS)}))?\b"
+)
+
+
+def _hindi_amount(match: re.Match) -> str:
+    """ "teen sau" -> "300", "saade teen sau" -> "350", "dhai sau" -> "250"."""
+    ones = match["ones"] or "1"
+    count = _ONES[ones] if ones in _ONES else float(ones)
+    unit = 100 if match["unit"] == "sau" else 1000
+    return str(int((count + (0.5 if match["half"] else 0)) * unit) + _TENS.get(match["tens"], 0))
+
+
 def _clean_money(message: str) -> str:
-    text = message.lower().replace("\u20b9", " rs ").replace("'", "").replace("\u2019", "")
+    text = HINDI_AMOUNT.sub(_hindi_amount, romanize(message))
+    text = text.replace("\u20b9", " rs ").replace("'", "").replace("\u2019", "")
     return re.sub(r"(?<=\d),(?=\d{3}\b)", "", text)  # "1,200" -> "1200"
 
 

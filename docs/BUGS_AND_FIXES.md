@@ -822,3 +822,37 @@ Runs `evals/results/20261223T085302Z.json` (the 40 sample intents) and
 - **Test:** 5 in `Results.test.tsx`, 2 in `chat.test.ts`, and a mocked browser test on desktop and
   mobile.
 - **Status:** Fixed. Not yet checked on the live site.
+
+### C41. The code rules missed Hinglish allergies, and read Hindi "no" as nothing
+- **Seen:** checking the code rules with Hinglish phrases. 59 of the first 100 test cases failed.
+  - **Allergies (safety):** "mujhe moongfali se allergy hai", "doodh se allergy hai" and "peanut ke
+    bina" added no rule. Nothing in Hindi script was read at all.
+  - **Consent (safety):** "yes नहीं" and "haan रुको" counted as a yes, so after a preview they
+    would have placed the order.
+  - **Limits, diet, intent:** "teen sau ke andar" and "sirf veg" were missed, and "mera order cancel
+    kar do" counted as asking to order.
+- **Cause:**
+  - The word lists had few Hinglish words.
+  - Each rule kept only a-z and 0-9, so Hindi words vanished before the check.
+  - An allergy Twiggy has no tag for was dropped when "se" came between ("til se allergy hai").
+- **Fix:**
+  - `core/hinglish.py` (new) turns the Hindi words the rules need into one Hinglish spelling, and
+    Hindi digits into 0-9. Each rule is still written once. The profile's allergy box gets it too.
+  - **Allergies:** more names for each allergen, "bina X ke", "X ke bina", "allergy hai X se". An
+    unknown one is kept for a warning. "peanut wala do" and "doodh wali chai" add nothing.
+  - **Limits:** "rupaye", "se zyada nahi", and amounts in words ("saade teen sau" is 350). Times
+    stay times.
+  - **Order intent:** "khani hai" and "laga do" need a dish next to them. "aap hi chun lo" hands over
+    the choice. "mera order ...", Hindi question words and "nahi chahiye" are not orders.
+  - **Consent:** "bilkul" is a yes. "bhej do" and "mangwa do" only go along with a yes. A word
+    in any script that is not known makes it not a yes, and so does "na bhejo".
+- **English is unchanged:** old and new rules gave the same result for 3,675 messages from the tests,
+  the saved evals and combined phrases.
+- **Test:** `test_hinglish.py`, 109 cases, written before the fix.
+- **Limits:**
+  - It is a word list. A spelling that is not in it is missed for allergies, so the profile is still
+    the safest place for one.
+  - "Moongfali se allergy nahi hai" still adds peanut, as "peanut se allergy nahi hai" already
+    did. Over-blocking is the safe mistake.
+  - Hindi dish names ("बिरयानी") are not matched to the catalog.
+- **Status:** Fixed, tested without a model. Not yet checked on the live site.

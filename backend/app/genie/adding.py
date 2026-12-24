@@ -20,6 +20,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.core.hinglish import romanize
 from app.genie.consent import is_explicit_yes
 from app.genie.grounding import Catalog
 
@@ -35,6 +36,18 @@ CUTS = [
     # "what should I order", "where can I get a dosa", "how do I order", "if I order"
     re.compile(r"\b(?:what|whats|which|where|wheres|how|when|why|who|if)\b.*"),
     re.compile(r"\bkya (?:order|mang|kha)\w*.*"),
+    # Hindi puts these words anywhere, so the whole clause goes: "dosa kitne ka hai",
+    # "main dosa order karu?", "biryani nahi khani hai"
+    re.compile(r".*\b(?:kahan|kidhar|kab|kaise|kitn[aei]|kaunsa|konsa|kyun|kyu|"
+               r"kaha (?:hai|h|he|tak|pahunch\w*)|(?:order|add) kar(?:u|un|oon))\b.*"),
+    re.compile(r".*\b(?:nahi|nahin|mat)\s+(?:khan[aie]|chahiye|lag\w*|de|dena|lao|karo?)\b.*"),
+    # "order karne ke liye dosa dikhao"
+    re.compile(r"(?:(?!\b(?:and|then|aur|phir)\b).)*\b(?:dikhao|dikha|dikhaiye|batao)\b"),
+    # "mera order kahan hai", "order cancel kar do", but not "mera order kar do"
+    re.compile(r"\b(?:mera|mere|meri|hamara|humara|pichla|purana) "
+               r"(?:(?:wala|pichla|purana|last) )?order\b"
+               r"(?! (?:place )?kar(?:o| do| de| dijiye)\b)"),
+    re.compile(r"\border (?:cancel|track)\b.*"),
     # "don't add anything", "without ordering", "before I order", "order mat karo"
     re.compile(rf"\b(?:dont|do not|didnt|not|never|without|before|mat|nahi)\s+(?:\w+\s+){{0,2}}"
                rf"(?:{_VERBS})\b.*"),  # fmt: skip
@@ -60,7 +73,7 @@ DIRECT = re.compile(
 WANT = re.compile(
     r"\b(?:want|wanna|need|id like|would like|give (?:me|us)|send (?:me|us)|chahiye|"
     r"(?:ill|i will|lets|let me|can i|could i|may i|can we) (?:have|take|get)|get (?:a|an|one)|"
-    r"go with)\b"
+    r"go with|khan[aie] (?:hai|h|he)|khaung[ai]|laga (?:do|de|dijiye|dena)|lagao|lagado)\b"
 )
 UNITS = r"(?!\s*(?:min|mins|minutes?|hours?|hrs?|days?|km|rs|rupees|percent|stars?)\b)"
 FOR_PEOPLE = re.compile(rf"\bfor {NUM}\b{UNITS}")
@@ -71,7 +84,7 @@ QUANTITY = re.compile(
 )
 PLACES = re.compile(r"\b(?:places?|restaurants?|shops?|options?|joints?)\b")
 DELEGATES = re.compile(
-    r"\b(?:(?:you|u|aap|tum|tu)(?: \w+)? (?:choose|pick|decide|select|chuno)|"
+    r"\b(?:(?:you|u|aap|tum|tu)(?: \w+)? (?:choose|pick|decide|select|chuno|chun (?:lo|do|lijiye))|"
     r"your (?:choice|pick|call)|up to you|surprise me|"
     r"(?:choose|pick|decide)(?: (?:one|any|something|anything))? for (?:me|us)|"
     r"pick (?:one|any|something|anything)|"
@@ -100,7 +113,7 @@ OFFERED = re.compile(r"\b(?:add|order|cart|usual)\b")
 
 
 def plain(text: str) -> str:
-    return re.sub(r"['\u2019]", "", text.lower()).replace("₹", " rs ")
+    return re.sub(r"['\u2019]", "", romanize(text)).replace("₹", " rs ")
 
 
 def base_name(name: str) -> str:

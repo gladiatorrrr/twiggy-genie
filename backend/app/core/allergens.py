@@ -5,6 +5,8 @@ import unicodedata
 from enum import StrEnum
 from typing import NamedTuple
 
+from app.core.hinglish import romanize
+
 
 class Allergen(StrEnum):
     DAIRY = "dairy"
@@ -22,24 +24,35 @@ SYNONYMS: dict[str, set[Allergen]] = {
     # Ambiguous words map to every allergen they could mean: over-blocking is the safe mistake.
     "nut": {Allergen.PEANUT, Allergen.TREE_NUT},
     "seafood": {Allergen.SHELLFISH, Allergen.FISH},
-    **dict.fromkeys(["groundnut", "ground nut", "mungfali", "peanut butter"], {Allergen.PEANUT}),
+    **dict.fromkeys(
+        ["groundnut", "ground nut", "peanut butter", "mungfali", "moongfali", "moongphali",
+         "mungphali", "mumfali", "moong fali", "moong phali", "singdana"],
+        {Allergen.PEANUT},
+    ),
     **dict.fromkeys(
         ["treenut", "almond", "almond milk", "cashew", "walnut", "pistachio", "hazelnut", "pecan",
-         "kaju"],
+         "kaju", "badam", "akhrot", "pista"],
         {Allergen.TREE_NUT},
     ),
     **dict.fromkeys(
         ["milk", "paneer", "lactose", "cheese", "butter", "ghee", "curd", "dahi", "yogurt",
-         "yoghurt", "cream", "whey", "dairy product"],
+         "yoghurt", "cream", "whey", "dairy product", "doodh", "dudh", "makkhan", "makhan",
+         "malai"],
         {Allergen.DAIRY},
     ),
-    **dict.fromkeys(["wheat", "maida", "atta", "barley", "rye", "semolina"], {Allergen.GLUTEN}),
-    **dict.fromkeys(["prawn", "shrimp", "crab", "lobster", "crustacean"], {Allergen.SHELLFISH}),
-    **dict.fromkeys(["salmon", "tuna"], {Allergen.FISH}),
+    **dict.fromkeys(
+        ["wheat", "maida", "atta", "barley", "rye", "semolina", "gehun", "gehu", "sooji", "suji"],
+        {Allergen.GLUTEN},
+    ),
+    **dict.fromkeys(
+        ["prawn", "shrimp", "crab", "lobster", "crustacean", "jhinga", "jhinge", "jheenga"],
+        {Allergen.SHELLFISH},
+    ),
+    **dict.fromkeys(["salmon", "tuna", "machli", "machhli", "machhi"], {Allergen.FISH}),
     **dict.fromkeys(
         ["soya", "soybean", "soyabean", "soy sauce", "soy milk", "tofu"], {Allergen.SOY}
     ),
-    "anda": {Allergen.EGG},
+    **dict.fromkeys(["anda", "ande", "andey"], {Allergen.EGG}),
 }  # fmt: skip
 
 # Ways of saying "I have no allergies". Without this they would be stored as unknown allergens.
@@ -62,7 +75,7 @@ class ParsedAllergens(NamedTuple):
 
 def lookup(text: str) -> set[Allergen]:
     """Allergens meant by one word or phrase; empty set if not recognised."""
-    key = " ".join(text.lower().replace("_", " ").replace("-", " ").split())
+    key = " ".join(romanize(text).replace("_", " ").replace("-", " ").split())
     for candidate in (key, key.removesuffix("s")):
         if candidate in SYNONYMS:
             return SYNONYMS[candidate]
