@@ -109,8 +109,9 @@ ARCHITECTURE.md.
   delivered at the ETA. Cancelling is allowed until preparation starts.
 - **Alternatives:** a background job that updates a status column.
 - **Why:** nothing can crash or fall behind.
-- **Cost:** changing `SIMULATOR_SPEED` also changes existing orders. At 10, the cancel window is 12
-  seconds.
+- **Speed:** each order stores the simulator speed it was placed with (`orders.simulator_speed`), so changing
+  the setting never moves an existing order. See "Order speed by kind of user".
+- **Cost:** at speed 10, the cancel window is 12 seconds.
 
 ### Charge only dish prices
 - **Decision:** the total is the sum of dish prices.

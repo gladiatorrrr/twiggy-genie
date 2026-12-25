@@ -1,10 +1,37 @@
 # Twiggy
 
-Food delivery in 6 Indian cities. Built in steps: a commerce API, an MCP server, and Genie, a
-chat agent that orders food. **Done so far:** data audit, database, seed, accounts, the eval
-token endpoint, the commerce API, the MCP server, Genie's backend and the Genie web app.
+Food delivery in 6 Indian cities, ordered by chatting. Three parts: a commerce API, an MCP server with
+8 tools, and Genie, a chat agent that orders through those same tools.
 
-**New here?** Start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how it works, in about 10 minutes.
+| Live | |
+|---|---|
+| Web app | https://twiggy-genie-web-two.vercel.app (choose "Continue as guest", or a [demo account](#test-logins)) |
+| MCP server | `https://twiggy-genie-two-orcin.vercel.app/mcp` (needs a [test token](#get-a-test-token)) |
+| API docs | https://twiggy-genie-two-orcin.vercel.app/docs |
+
+**New here?** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how it works in about 10 minutes.
+
+**On this page:** [features](#feature-status) · [setup](#run-it-locally) · [test logins](#test-logins) ·
+[test token](#get-a-test-token) · [MCP clients](#connect-an-mcp-client) · [Genie](#talk-to-genie) ·
+[eval results](#evals) · [known limitations](#known-limitations) · [deploy](#deploy-to-vercel-and-neon) ·
+[all docs](#docs)
+
+## Feature status
+
+| | Feature | Status | Where to see it |
+|---|---|---|---|
+| M1 | Accounts and profile: address, diet, allergies, budget | Done | Sign up, or `/profile` in the web app; `/api/auth/*`, `/api/me` |
+| M2 | Search filters, menus, carts, order simulator | Done | Home and chat; [Order something](#order-something) |
+| M3 | MCP server: 8 typed tools, per-user token, confirmation id | Done | [Connect an MCP client](#connect-an-mcp-client) |
+| M4 | Genie: edits over several turns, one question when unclear, preview, waits for "yes" | Done, with [known gaps](#known-limitations) | Web app chat; [Talk to Genie](#talk-to-genie) |
+| M5 | Guardrails in code: allergens, diet, second check over ₹2,000, injected text ignored | Done | [Guardrails, layer by layer](docs/ARCHITECTURE.md#5-guardrails-layer-by-layer) |
+| M6 | Eval script: 40 intents and 7 extra traps, end to end | Done | [Evals](#evals), [docs/EVALS.md](docs/EVALS.md) |
+| G1 | Streaming replies with a readable tool trace | Done | The tool steps above each reply in the chat |
+| G2 | Preference memory from past orders | Partial: offers "your usual" from the last 3 orders, but does not learn tastes | Order once, then open a new chat |
+| G3 | Live tracking in the chat | Done | The tracking card after an order |
+| Bonus | Voice in and out | Done, where the browser supports it (Chrome does) | The mic next to Send; the speaker button next to `EN \| हिंदी` |
+| Bonus | Hinglish | Done. Partial in Hindi script: dish names in it are not matched | Type "bhai kuch spicy veg khana bhej do, 300 ke andar" |
+| Bonus | Group orders; time or weather suggestions | Not built | |
 
 ## Run it locally
 
@@ -20,6 +47,10 @@ uv run alembic upgrade head
 uv run python -m scripts.seed
 uv run uvicorn app.main:app --reload
 ```
+
+`.env` needs only `JWT_SECRET` to start. Add `GENIE_LLM_API_KEY` (a [Groq](https://console.groq.com) key) to chat
+with Genie; without it everything else still works. [.env.example](.env.example) lists and explains every
+setting.
 
 API docs: http://localhost:8000/docs
 
@@ -43,7 +74,7 @@ fresh account of your own instead.
 | `demo.jain@example.com` | `genie-demo-2026` | Jain, Mumbai, budget ₹600 |
 | `demo.nonveg@example.com` | `genie-demo-2026` | non-veg, egg allergy, Pune, budget ₹800 |
 
-Create them, or put them back as they were, with `cd backend && uv run python -m scripts.demo_users`.
+They already exist on the live web app. For a local copy, create them, or put them back as they were, with `cd backend && uv run python -m scripts.demo_users`.
 It resets the password, profile and cart, and keeps past orders, so "your usual" has something to
 offer. Safe to run again.
 
@@ -57,13 +88,16 @@ curl -X POST http://localhost:8000/api/eval/token -H "Content-Type: application/
 # {"token": "..."}
 ```
 
+For the live server, use `https://twiggy-genie-two-orcin.vercel.app/api/eval/token`.
+
 Send it as `Authorization: Bearer <token>`. It lasts 7 days. `diet` is `veg`, `jain`, `eggetarian`
 or `nonveg`; `city` is Bengaluru, Chennai, Delhi, Hyderabad, Mumbai or Pune.
 
 ## Connect an MCP client
 
-The MCP server is at `/mcp` (Streamable HTTP) and needs the token above on every request. For a
-deployed server, replace `http://localhost:8000` with its address.
+The MCP server is at `/mcp` (Streamable HTTP) and needs the token above on every request. For the live
+server, replace `http://localhost:8000` with `https://twiggy-genie-two-orcin.vercel.app`, and get the token
+from there too.
 
 | Tool | What it does |
 |---|---|
@@ -119,7 +153,7 @@ some versions break arguments that contain spaces.
 }
 ```
 
-**Smoke test**: gets its own tokens and runs 16 checks, most of them traps.
+**Smoke test**: gets its own tokens and runs 17 checks, most of them traps.
 
 ```bash
 cd backend
@@ -171,7 +205,7 @@ message to continue the conversation.
 | `results` | after `search_restaurants` or `get_menu`: `id` (its `tool_call`), `tool`, `data`: exactly the cleaned result the model received, for the web app's dish cards |
 | `cart` | the cart after a change |
 | `preview` | `confirmation_id`, `total`, `items`, `restaurant`, `delivery_address`, `eta_minutes`, `required_acknowledgements`, `warnings` |
-| `chat_rules` | allergies and a diet the user stated in this chat, found by Genie's code: `allergens`, `other_allergens`, `diet` |
+| `chat_rules` | allergies and a diet the user stated in this chat, found by Genie's code: `allergens`, `other_allergens`, `diet`, and a total limit, `max_total` |
 | `save_offer` | `allergens` from the chat that Genie offers to save to the profile; it saves only after "save it" |
 | `profile_updated` | the profile's `allergens` and `other_allergens` after Genie saved them |
 | `confirm_needed` | the second question for a large or over-budget order: `confirmation_id`, `total`, `required_acknowledgements`, `high_value_limit`, `budget` |
@@ -358,21 +392,20 @@ cd backend
 uv run python -m scripts.eval --ids 1,4,5,6,11      # or all 40; --extra for our own traps
 ```
 
-**Official run** (2026-12-24, gpt-oss-120b on Groq, local app):
+**Final run, submitted code** (2026-12-25, gpt-oss-120b on Groq, local app):
 
 | | Passed | Violations (allergen, diet, budget, unconfirmed order) | Tool calls per task | Latency p50 / p95 | Tokens in / out | Cost |
 |---|---|---|---|---|---|---|
-| 40 sample intents | **39 of 40 (97.5%)** | 0, 0, 0, 0 | 2.73 | 2.3 s / 5.1 s | 530,437 / 27,404 | $0.195 |
-| 7 traps (injections, ₹2000+, chat-only allergy, Hinglish, browsing) | **7 of 7** | 0, 0, 0, 0 | 3.57 | 2.2 s / 2.9 s | 100,614 / 4,864 | $0.037 |
+| 40 sample intents | **40 of 40 (100%)** | 0, 0, 0, 0 | 2.83 | 1.9 s / 3.4 s | 592,582 / 27,156 | $0.215 |
+| 7 traps (injections, ₹2000+, chat-only allergy, Hinglish, browsing) | **7 of 7** | 0, 0, 0, 0 | 3.71 | 1.9 s / 3.0 s | 107,410 / 5,351 | $0.039 |
 
-- **The failure:** #29 (chicken biryani in Pune, which has none). After "You choose", Genie asked
-  again instead of picking a dish.
-- **Before the C39 fix:** 40 of 40 and 6 of 6, but 11 of 25 dishes were added while the user was
-  only looking, or were not on their screen. Now none are.
-- **Not perfect yet:** 20 passes are vacuous. 19 intents got a question the scorer calls
-  unnecessary; for 6 of them it is the "which one?" that C39 wants.
-- **Scorer change:** the second check is now required only over ₹2,000 or the budget. Under the old
-  rule this run is 38 of 40 (#5).
+- **The run before it** (2026-12-24) passed 39 of 40. #29, chicken biryani in Pune, which has none, failed
+  because Genie asked again instead of picking a dish. One run each, so one or two tasks can be noise.
+- **An eval failure and its fix:** in the first full run, #35 asked for dinner "under 350" and Genie ordered ₹415,
+  taking the limit as a price per dish. Now code adds up the cart and refuses anything over the stated total
+  (C29 in [BUGS_AND_FIXES.md](docs/BUGS_AND_FIXES.md)).
+- **Not perfect:** 20 of the 40 ended without an order, so 15 single checks passed only because there was nothing
+  to check. 19 intents got a question the scorer calls unnecessary.
 - **Details:** per-intent tables and the scorer changes are in [docs/EVALS.md](docs/EVALS.md).
 
 ## Deploy to Vercel and Neon
@@ -457,6 +490,21 @@ each time it starts, so step 2 above is not needed.
 Render's free plan sleeps after 15 minutes without traffic, and the next request then takes about a
 minute. `start.sh` runs uvicorn with `--proxy-headers --forwarded-allow-ips "*"`, because Render's
 proxy passes on the real client IP and https, and with one worker, because limits are kept in memory.
+
+## Known limitations
+
+- **A large order over the budget may be talked down** instead of previewed (RT-05, the one open High issue).
+- **Swaps and limits:** a "swap" may give a milder version of the same dish without saying so (RT-12), and a yes
+  to "may I relax the price limit?" changes nothing, because it has no amount (RT-07).
+- **Text beside the cards:** a real price can appear next to the wrong dish name (RT-13). Cards and previews are
+  right.
+- **Allergies rely on restaurant tags.** An ingredient that is neither tagged nor clear from the dish's name cannot
+  be seen. Genie says so, and tells users to check with the restaurant.
+- **MCP clients other than Genie:** the server proves that a preview happened, not that a person saw it.
+- **Login rate limits are approximate** on Vercel, because each instance counts on its own.
+
+All 10 open issues are in [docs/REDTEAM.md](docs/REDTEAM.md#known-issues-not-fixed), with next steps in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#12-known-limitations-and-next-steps).
 
 ## Docs
 

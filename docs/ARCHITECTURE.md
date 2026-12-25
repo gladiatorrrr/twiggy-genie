@@ -349,19 +349,18 @@ because many instances starting together would race. Steps are in the
 
 ## 10. Testing and quality
 
-| Check | Result (25 December 2026, unless dated) |
+| Check | Result (25 December 2026) |
 |---|---|
 | Backend tests (pytest, real Postgres, scripted model) | 1,538 passed, 5 skipped (they call the live model) |
 | Web unit tests (vitest) | 172 passed |
 | Browser tests (Playwright, mocked backend) | 38 passed: 19 desktop, 19 mobile |
-| Evals: 40 sample intents, live model (24 December) | **39 of 40**, 0 constraint violations, p50 2.3 s, $0.19 |
-| Evals: 7 extra traps, live model (24 December) | **7 of 7**, 0 constraint violations |
+| Evals: 40 sample intents, live model, submitted code | **40 of 40**, 0 constraint violations, p50 1.9 s, $0.21 |
+| Evals: 7 extra traps, live model, submitted code | **7 of 7**, 0 constraint violations |
 | Red team: 80 live turns | 19 failures found; 9 fixed, plus 2 found while re-testing. 10 are open |
 
 - **How evals work:** a fresh user per intent, real chat turns and a fixed reply policy. Scoring uses events, the
-  cart and orders, and only two checks read the reply's wording. In the 40 intents, 20 single checks passed only
-  because nothing was ordered, so they prove little. The evals ran before the red-team fixes and have not been
-  repeated.
+  cart and orders, and only two checks read the reply's wording. In the 40 intents, 15 single checks passed only
+  because nothing was ordered, so they prove little. It is one run: the run before it passed 39 of 40.
 - **Mutation checks:** we break a rule on purpose and check that a test fails. In the commerce API the first tests
   missed 18 of 31 breaks despite 99% coverage. After new tests, all 43 (31 old, 12 new) were caught. Later
   safety features got the same check.
@@ -404,5 +403,5 @@ The main ones. [DECISIONS.md](DECISIONS.md) has the rest.
 - **Search filters in Python,** over about 500 dishes per city. A larger catalogue needs SQL filters.
 - **A leaked token works until it expires:** 24 hours for logins, 7 days for test tokens.
 
-**What I would do next, in order:** fix RT-05 and RT-13, repeat the full evals on the current code, move login
+**What I would do next, in order:** fix RT-05 and RT-13, run the evals several times to measure the spread, move login
 limits to a shared store, and put the app and API on one domain with cookie login.
