@@ -15,6 +15,7 @@ import { usualFrom } from "../lib/format";
 import { leaveSavedChat, openPastChat, pastChats, type PastChat } from "../lib/history";
 import { CUISINES, isNight, loadHome, type HomeFood, type NearbyRestaurant } from "../lib/home";
 import { cuisineArt, menuMessage } from "../lib/results";
+import { useReadAloud } from "../lib/speech";
 import { suggestionsFor } from "../lib/suggestions";
 
 const NEARBY = 6;
@@ -70,6 +71,7 @@ export function Home() {
   const { key } = useLocation();
   const past = useMemo(() => pastChats(user.id), [user.id, key]); // the logo, on this page too, adds one
   const [voiceLang, setVoiceLang] = useState(loadVoiceLang);
+  const speaker = useReadAloud(); // the choice; the chat page does the speaking
   const micRef = useRef<HTMLButtonElement>(null);
 
   // Again when the profile changes: other dishes may fit.
@@ -183,6 +185,8 @@ export function Home() {
               saveVoiceLang(lang);
               setVoiceLang(lang);
             }}
+            readAloud={speaker.readAloud}
+            onToggleReadAloud={speaker.toggle}
           />
           <div className="try-asking">
             <span className="label">Try asking</span>

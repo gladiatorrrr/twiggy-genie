@@ -25,6 +25,7 @@ import { abortDictation, loadVoiceLang, saveVoiceLang, type SpeechLang } from ".
 import { usualFrom } from "../lib/format";
 import { sendToGenie } from "../lib/genie";
 import { keepChat, loadChat, pastChats, removePast, saveChat, type PastChat } from "../lib/history";
+import { speak, speechLang, spokenReply, stopSpeaking, useReadAloud } from "../lib/speech";
 import { suggestionsFor } from "../lib/suggestions";
 
 export function Chat() {
@@ -94,10 +95,24 @@ export function Chat() {
 
   const [voiceLang, setVoiceLang] = useState(loadVoiceLang);
 
-  // The browser goes on listening after a page change unless it is told to stop.
+  // Read replies aloud. Only a turn sent from this page is spoken, never a restored chat.
+  const { readAloud, toggle: toggleReadAloud } = useReadAloud();
+  const toSpeak = useRef<string | null>(null);
+  useEffect(() => {
+    const turn = state.turns[state.turns.length - 1];
+    if (!turn?.done || turn.id !== toSpeak.current) return;
+    toSpeak.current = null;
+    if (!readAloud) return;
+    const said = spokenReply(turn, state.activePreview);
+    const reply = turn.blocks.map((block) => (block.kind === "text" ? block.text : "")).join(" ");
+    if (said) speak(said, speechLang(reply, voiceLang === "hi-IN"));
+  }, [state.turns, state.activePreview, readAloud, voiceLang]);
+
+  // The browser goes on listening and speaking after a page change unless it is told to stop.
   useEffect(() => {
     const quiet = () => {
       abortDictation();
+      stopSpeaking();
     };
     window.addEventListener("pagehide", quiet);
     return () => {
@@ -115,9 +130,11 @@ export function Chat() {
     (text: string) => {
       if (state.busy) return;
       abortDictation(); // also for a card's button, which sends without the message box
+      stopSpeaking();
       const controller = new AbortController();
       abortRef.current = controller;
       const turnId = crypto.randomUUID();
+      toSpeak.current = turnId;
       dispatch({ type: "send", text, turnId });
       void sendToGenie(state.conversationId, text, dispatch, controller.signal);
     },
@@ -150,6 +167,8 @@ export function Chat() {
     setPast(pastChats(user!.id));
     abortRef.current?.abort();
     abortDictation();
+    stopSpeaking();
+    toSpeak.current = null; // if this chat is opened again, it is not read out
     dispatch({ type: "reset" });
     api.orders(10).then((orders) => setUsual(usualFrom(orders)), () => undefined);
     inputRef.current?.focus();
@@ -349,6 +368,8 @@ export function Chat() {
             onSend={send}
             voiceLang={voiceLang}
             onVoiceLang={chooseVoiceLang}
+            readAloud={readAloud}
+            onToggleReadAloud={toggleReadAloud}
           />
         </main>
 

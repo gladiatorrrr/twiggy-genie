@@ -146,3 +146,34 @@ test("voice input: words fill the box, nothing is sent, and the composer fits", 
   await expect(page.getByRole("region", { name: "Search results" })).toBeVisible();
   expect(sent).toBe(1);
 });
+
+test("read replies aloud: the button fits on Home and in the chat, works with the keyboard and speaks the preview", async ({ page }) => {
+  await page.addInitScript(() => {
+    const said: string[] = [];
+    const fake = { getVoices: () => [], speak: (u: SpeechSynthesisUtterance) => said.push(u.text), cancel: () => undefined };
+    Object.defineProperty(window, "speechSynthesis", { value: fake });
+    Object.assign(window, { said });
+  });
+  const said = () => page.evaluate(() => (window as unknown as { said: string[] }).said.join(" "));
+  await mockBackend(page, { signedIn: true });
+  const toggle = page.getByRole("button", { name: "Read replies aloud" });
+  const fits = async () => {
+    for (const name of ["Read replies aloud", "Speak your message", "English", "Send"])
+      await expect(page.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  };
+  await page.goto("/home");
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await fits();
+  await toggle.focus();
+  await page.keyboard.press("Space");
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  if (process.env.SPEECH_SHOT) await page.screenshot({ path: `${process.env.SPEECH_SHOT}-speaker-home-${test.info().project.name}.png` });
+
+  await page.goto("/chat");
+  await expect(toggle).toHaveAttribute("aria-pressed", "true"); // the same choice
+  await fits();
+  await ask(page, "Show me the order preview");
+  await expect.poll(said).toContain("Total 915 rupees. Arrives in about 42 minutes. Say or type yes to confirm.");
+  if (process.env.SPEECH_SHOT) await page.screenshot({ path: `${process.env.SPEECH_SHOT}-speaker-chat-${test.info().project.name}.png` });
+});

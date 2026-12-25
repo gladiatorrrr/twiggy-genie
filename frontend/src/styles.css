@@ -1287,6 +1287,14 @@ textarea {
   background: var(--sunken);
   color: var(--brand-600);
 }
+.composer-tools .read-aloud {
+  display: grid;
+  place-items: center;
+}
+.composer-tools .read-aloud[aria-pressed="true"] {
+  border-color: var(--brand);
+  background: var(--brand-50);
+}
 .voice-status {
   flex: 1;
   margin: 0;

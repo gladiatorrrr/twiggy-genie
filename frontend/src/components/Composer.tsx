@@ -1,5 +1,5 @@
 import { forwardRef, useState, type KeyboardEvent, type Ref } from "react";
-import { Mic, SendHorizontal, Sparkles } from "lucide-react";
+import { Mic, SendHorizontal, Sparkles, Volume2, VolumeX } from "lucide-react";
 
 import { abortDictation, dictationSupported, firstUse, startDictation, stopDictation, type SpeechLang } from "../lib/dictation";
 
@@ -11,6 +11,9 @@ interface ComposerProps {
   onSend: (text: string) => void;
   voiceLang: SpeechLang;
   onVoiceLang: (lang: SpeechLang) => void;
+  readAloud: boolean;
+  /** Missing when the browser cannot speak: then there is no speaker button. */
+  onToggleReadAloud?: () => void;
 }
 
 const MAX_LENGTH = 2000;
@@ -21,7 +24,10 @@ const LANGUAGES: { lang: SpeechLang; short: string; name: string }[] = [
 ];
 
 export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(
-  function Composer({ busy, onSend, voiceLang, onVoiceLang, placeholder = "Ask Genie for a meal…", micRef }, ref) {
+  function Composer(
+    { busy, onSend, voiceLang, onVoiceLang, readAloud, onToggleReadAloud, placeholder = "Ask Genie for a meal…", micRef },
+    ref,
+  ) {
     const [text, setText] = useState("");
     const [listening, setListening] = useState(false);
     const [status, setStatus] = useState("");
@@ -104,8 +110,9 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(
             <SendHorizontal size={18} aria-hidden="true" />
           </button>
         </div>
-        {canListen && (
+        {(canListen || onToggleReadAloud) && (
           <div className="composer-tools">
+            {/* For the mic and for Genie's voice, so also without a mic. */}
             <div className="voice-lang" role="group" aria-label="Voice language">
               {LANGUAGES.map(({ lang, short, name }) => (
                 <button
@@ -123,6 +130,18 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(
                 </button>
               ))}
             </div>
+            {onToggleReadAloud && (
+              <button
+                type="button"
+                className="read-aloud"
+                aria-pressed={readAloud}
+                aria-label="Read replies aloud"
+                title={`Read replies aloud: ${readAloud ? "on" : "off"}`}
+                onClick={onToggleReadAloud}
+              >
+                {readAloud ? <Volume2 size={17} aria-hidden="true" /> : <VolumeX size={17} aria-hidden="true" />}
+              </button>
+            )}
             {/* Always here, so screen readers announce each change. */}
             <p className="voice-status" role="status">
               {status} {note && VOICE_NOTE}

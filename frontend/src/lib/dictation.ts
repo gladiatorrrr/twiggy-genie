@@ -3,7 +3,10 @@
  *
  * It only ever hands text to the message box. Nothing here can send: a misheard "yes" could place
  * an order, so the user checks the words and presses Send. One mic, so one session at a time.
+ * Genie is silent from before the mic opens until the browser says it has closed.
  */
+
+import { setListening } from "./speech";
 
 export type SpeechLang = "en-IN" | "hi-IN";
 
@@ -82,6 +85,13 @@ interface Session {
   stopping: boolean;
 }
 let current: Session | null = null;
+/** The last recognition that was started: an older one that closes late must not end the silence. */
+let open: Recognition | null = null;
+function closed(recognition: Recognition): void {
+  if (open !== recognition) return;
+  open = null;
+  setListening(false);
+}
 
 /** Open the mic. Call it from a click, and only when dictationSupported(). */
 export function startDictation(lang: SpeechLang, { onText, onEnd }: Handlers): void {
@@ -118,13 +128,17 @@ export function startDictation(lang: SpeechLang, { onText, onEnd }: Handlers): v
     const code = error ?? (heard || session.stopping ? "aborted" : "no-speech");
     session.finish(code in MESSAGES ? MESSAGES[code] : FAILED);
     if (current === session) current = null; // else a newer session has the mic
+    closed(recognition);
   };
   current = session;
+  open = recognition;
+  setListening(true);
   try {
     recognition.start();
   } catch {
     session.finish(FAILED);
     current = null;
+    closed(recognition);
   }
 }
 
