@@ -4,6 +4,8 @@ Food delivery in 6 Indian cities. Built in steps: a commerce API, an MCP server,
 chat agent that orders food. **Done so far:** data audit, database, seed, accounts, the eval
 token endpoint, the commerce API, the MCP server, Genie's backend and the Genie web app.
 
+**New here?** Start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how it works, in about 10 minutes.
+
 ## Run it locally
 
 Needs Docker and [uv](https://docs.astral.sh/uv/). uv installs Python 3.12 if it is missing.
@@ -458,8 +460,10 @@ proxy passes on the real client IP and https, and with one worker, because limit
 
 ## Docs
 
+- [Architecture](docs/ARCHITECTURE.md): diagrams, data model, guardrails and trade-offs
 - [Decisions and trade-offs](docs/DECISIONS.md)
 - [Data quality report](docs/DATA_QUALITY.md)
 - [Bugs and fixes](docs/BUGS_AND_FIXES.md)
 - [AI usage log](docs/AI_USAGE.md)
 - [Evals](docs/EVALS.md)
+- [Red-team report](docs/REDTEAM.md)
