@@ -53,6 +53,14 @@ SYNONYMS: dict[str, set[Allergen]] = {
         ["soya", "soybean", "soyabean", "soy sauce", "soy milk", "tofu"], {Allergen.SOY}
     ),
     **dict.fromkeys(["anda", "ande", "andey"], {Allergen.EGG}),
+    # Common misspellings (C43). guess() finds others, but only next to an allergy word.
+    **dict.fromkeys(["diary", "dairy milk", "dairry", "dary", "mlik", "chees", "cheeze"],
+                    {Allergen.DAIRY}),
+    **dict.fromkeys(["penut", "panut", "pnut", "peenut", "pea nut"], {Allergen.PEANUT}),
+    **dict.fromkeys(["cashewnut", "cashew nut", "cashu"], {Allergen.TREE_NUT}),
+    **dict.fromkeys(["egss", "eggz"], {Allergen.EGG}),
+    **dict.fromkeys(["shell fish", "shelfish", "pron", "prwan"], {Allergen.SHELLFISH}),
+    **dict.fromkeys(["glutin", "gluteen", "glutan"], {Allergen.GLUTEN}),
 }  # fmt: skip
 
 # Ways of saying "I have no allergies". Without this they would be stored as unknown allergens.
@@ -70,7 +78,7 @@ MORE_NOT_LISTED = "more allergies not listed"
 
 class ParsedAllergens(NamedTuple):
     known: list[Allergen]  # we can check these against dish tags
-    other: list[str]  # we cannot; the agent must warn the user
+    other: list[str]  # not tagged: judged by dish names (ingredients.py), with a warning
 
 
 def lookup(text: str) -> set[Allergen]:
@@ -83,6 +91,34 @@ def lookup(text: str) -> set[Allergen]:
         if tag in Allergen:
             return {Allergen(tag)}
     return set()
+
+
+_NOT_TYPOS = {"bitter", "better", "batter", "makhana"}  # real words one letter from a known one
+_VOCABULARY = [w for w in [*SYNONYMS, *Allergen] if len(w) >= 5 and w.isalpha()]
+
+
+def one_typo(word: str, known: str) -> bool:
+    """One letter added, missing, changed, or swapped with its neighbour."""
+    if abs(len(word) - len(known)) > 1:
+        return False
+    start = 0
+    while start < min(len(word), len(known)) and word[start] == known[start]:
+        start += 1
+    a, b = word[start:], known[start:]
+    return a[1:] == b[1:] or a[1:] == b or a == b[1:] or (a[:2] == b[:2][::-1] and a[2:] == b[2:])
+
+
+def guess(word: str) -> set[Allergen]:
+    """The allergens a misspelt word probably means: "peannut", "glutten". Only for a word said to
+    be an allergy: anywhere else, one letter is too little to go on."""
+    word = word.lower()
+    found: set[Allergen] = set()
+    for candidate in {word, word.removesuffix("s")} - _NOT_TYPOS:
+        if len(candidate) >= 5:
+            for known in _VOCABULARY:
+                if one_typo(candidate, known):
+                    found |= lookup(known)
+    return found
 
 
 def clean_text(text: str) -> str:

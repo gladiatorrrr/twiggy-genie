@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, model_validator
 from app.config import settings
 from app.core.guardrails import ALLERGEN_NOTE
 from app.schemas.catalog import DishOut, RestaurantOut
-from app.schemas.common import IdText, Notice, TightenOnly
+from app.schemas.common import IdText, Notice, TightenOnly, Untagged
 
 
 class CartChange(TightenOnly):
@@ -42,3 +42,4 @@ class CartResponse(BaseModel):
     high_value: bool  # above HIGH_VALUE_LIMIT
     allergen_note: str = ALLERGEN_NOTE
     warnings: list[Notice]
+    untagged: Untagged | None = None

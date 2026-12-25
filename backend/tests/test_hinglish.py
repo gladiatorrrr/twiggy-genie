@@ -7,7 +7,9 @@ from pathlib import Path
 import pytest
 
 from app.core.allergens import parse_allergens
-from app.genie.adding import asks_to_order, base_name
+from app.core.hinglish import is_hinglish
+from app.genie import grounding
+from app.genie.adding import Adding, asks_to_order, base_name
 from app.genie.chat_rules import scan_limit, scan_message
 from app.genie.consent import is_explicit_yes
 from app.genie.grounding import Catalog
@@ -141,3 +143,56 @@ def test_hinglish_yes(message):
 ])  # fmt: skip
 def test_hinglish_that_is_not_a_yes(message):
     assert not is_explicit_yes(message)
+
+
+# --- C42: replies written by code follow the language of the user's message ---
+
+
+@pytest.mark.parametrize("message", [
+    "bhai kuch spicy veg khana bhej do, 300 ke andar", "mujhe moongfali se allergy hai", "haan",
+    "machli se allergy", "noodles dikhao", "aap hi chun lo", "kaju ke bina", "नूडल्स दिखाओ", "हाँ",
+    "theek hai", "pehla wala", "noodles ka price batao",
+])  # fmt: skip
+def test_a_hinglish_message(message):
+    assert is_hinglish(message)
+
+
+@pytest.mark.parametrize("message", [
+    "something spicy under 300", "noodles", "Paneer ka Salan please", "do you have dosa?", "yes",
+    "SE Asian food", "kaju curry and badam milk", "the main course, or a la carte", "hi", "",
+    "make it two bhai", "I'm allergic to peanuts",
+])  # fmt: skip
+def test_an_english_message_keeps_english_replies(message):
+    assert not is_hinglish(message)
+
+
+NOODLES = {"id": "D1466", "name": "Veg Hakka Noodles", "price": 184, "restaurant": "Wok Express 59",
+           "eta_minutes": 34}  # fmt: skip
+
+
+def test_the_hinglish_list_keeps_names_ids_and_prices():
+    reply = grounding.safe_reply("Pune", [], [NOODLES], not_here=False, hinglish=True)
+    assert "- Veg Hakka Noodles (D1466), ₹184, Wok Express 59 se, karib 34 min" in reply
+    assert "Here is" not in reply and reply.isascii() is False  # only the rupee sign
+    assert reply.replace("₹", "").isascii()
+    seen = grounding.Seen.of([{"role": "tool", "content": json.dumps(NOODLES)}])
+    assert grounding.unsupported(reply, seen, Catalog(["Veg Hakka Noodles"])) == []
+
+
+@pytest.mark.parametrize("message, ok", [
+    ("pehla wala", True), ("doosra wala", True), ("teesra", True), ("पहला वाला", True),
+    ("masala dosa", True), ("the first one", True),
+    ("kuch sasta", False), ("pehla wala spicy hai?", False),
+])  # fmt: skip
+def test_genies_hinglish_which_one_counts_as_the_question(message, ok):
+    reply = grounding.safe_reply("Pune", [], [NOODLES], not_here=False, hinglish=True)
+    dosa = {"id": "D0001", "name": "Masala Dosa", "restaurant": "Cafe 1"}
+    assert Adding(message, CATALOG, last_reply=reply).intent(dosa) is ok
+
+
+@pytest.mark.parametrize("cuisines", [["Chinese", "Desserts"], []])
+def test_the_hinglish_cuisine_question_is_not_which_dish(cuisines):
+    reply = grounding.safe_reply("Pune", cuisines, [], not_here=True, hinglish=True)
+    assert all(c in reply for c in ["Pune", *cuisines]) and reply.endswith("?")
+    dosa = {"id": "D0001", "name": "Masala Dosa", "restaurant": "Cafe 1"}
+    assert not Adding("pehla wala", CATALOG, last_reply=reply).intent(dosa)

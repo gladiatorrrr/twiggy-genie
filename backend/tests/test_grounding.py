@@ -29,6 +29,8 @@ def problems(reply: str, *tool_texts: str, user: str = "noodles please", limits=
     "Two of them come to ₹368.",                      # a seen price times a quantity
     "It arrives in 30-35 minutes.",                   # within 5 minutes of the ETA
     "That leaves ₹1,816 of your ₹2,000 limit.",       # a seen limit minus a seen total
+    "Veg Hakka Noodles ₹184 – 34 min",                # a price, then a time: not a range
+    "Veg Hakka Noodles, Rs. 184 - 34 min",
     "Under ₹300, as you asked.",                      # the user's own number
     "No peanuts, and nothing with egg or chicken.",   # ingredients, not dishes
     "Hakka noodles it is!",
@@ -42,6 +44,7 @@ def test_what_the_chat_has_seen_passes(reply):
     ("Masala Dosa is lovely here.", ["masala dosa", "dosa"]),
     ("Try the dosas.", ["dosa"]),
     ("Only ₹1466!", ["₹1466"]),                                     # a dish id is not a price
+    ("Veg Hakka Noodles ₹184 – 90 min", ["90 min"]),
     ("Ready in 2 min.", ["2 min"]),                                 # nor is a spice level a time
     ("Rs 99 or 120 rupees", ["₹99", "₹120"]),
 ])  # fmt: skip

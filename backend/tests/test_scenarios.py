@@ -51,7 +51,8 @@ def test_allergy_written_as_a_sentence_is_blocked_and_warned(eval_user, add, fin
     assert refused["code"] == "ALLERGEN_BLOCKED"
     safe = refused["details"]["alternatives"][0]["id"]
     warnings = add(headers, safe, replace_cart=True).json()["warnings"]
-    assert "allergic to peanuts" in warnings[0]["message"]
+    # Not always the first one: at night "outside its usual hours" comes before it.
+    assert any("allergic to peanuts" in warning["message"] for warning in warnings)
 
 
 def test_r013_is_closed(client, eval_user, add, find_dish):

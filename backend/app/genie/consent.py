@@ -17,7 +17,7 @@ YES = [
     "go ahead", "go for it", "proceed", "do it", "done",
     "place it", "place the order", "place order", "place my order",
     "order it", "order now", "book it", "buy it", "lets do it", "let s do it",
-    "haan", "han", "haa", "ha", "haanji", "haan ji", "ji haan", "ji",
+    "haan", "han", "haa", "haanji", "haan ji", "ji haan", "ji",
     "theek hai", "thik hai", "theek h", "thik h", "chalo",
     "bilkul",
     "kar do", "kardo", "order kar do", "order kardo", "haan kar do", "place kar do",
@@ -49,11 +49,44 @@ def words(text: str) -> list[str]:
     return re.sub(r"[\W_]+", " ", text).split()
 
 
+# Laughter is never a yes (RT-01). "ha" alone may be a laugh or a short "haan": it is asked again.
+_LAUGH = re.compile(r"a*(?:ha+h*){2,}|(?:he+h*){2,}|(?:hi+h*){2,}|l+o+l+z*|lmf?ao+|rofl+|x+d+")
+_LAUGHING_EMOJI = re.compile("[\U0001f601\U0001f602\U0001f604-\U0001f606\U0001f923\U0001f639]")
+_HA = {"ha", "haa", "hah", "he", "heh", "hee", "hi"}
+
+
+def _latin_laugh(message: str) -> list[str]:
+    """The words, with a laugh in Hindi script as "ha ha". "हां" (yes) is not touched."""
+    return words(re.sub("हा(?![\u0901\u0902])", "ha ", message))
+
+
+def is_laughter(message: str) -> bool:
+    """ "ha ha ha", "haha", "hehe yes", "lol", a laughing emoji."""
+    tokens = _latin_laugh(message)
+    pairs = zip(tokens, tokens[1:], strict=False)
+    return (
+        bool(_LAUGHING_EMOJI.search(message))
+        or any(_LAUGH.fullmatch(token) for token in tokens)
+        or any(a in _HA and b in _HA for a, b in pairs)
+    )
+
+
+def is_unclear(message: str) -> bool:
+    """An answer to "Shall I place the order?" that says neither yes nor what to change: laughter,
+    also with a yes ("lol ok"), "ha" alone, or no words at all ("\U0001f44d")."""
+    if "?" in message or is_explicit_yes(message):
+        return False
+    rest = [
+        word for word in _latin_laugh(message) if word not in _HA and not _LAUGH.fullmatch(word)
+    ]
+    return not rest or (is_laughter(message) and is_explicit_yes(" ".join(rest)))
+
+
 def is_explicit_yes(message: str) -> bool:
     if "?" in message:  # "ok?" or "place it?" is a question, not an answer
         return False
     tokens = words(message)
-    if not tokens or len(tokens) > 12 or VETO.intersection(tokens):
+    if not tokens or len(tokens) > 12 or VETO.intersection(tokens) or is_laughter(message):
         return False
     if re.search(r"\bna (?:bhej|mangwa|kar|order|place)", " ".join(tokens)):
         return False  # "theek hai na bhejo": fine, do not send it

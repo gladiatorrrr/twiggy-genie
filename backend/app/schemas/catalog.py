@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, model_validator
 from app.core.allergens import Allergen
 from app.core.diet import VegType
 from app.core.guardrails import ALLERGEN_NOTE
-from app.schemas.common import Notice, SafeText, TightenOnly
+from app.schemas.common import Notice, SafeText, TightenOnly, Untagged
 
 SearchText = Annotated[SafeText, Field(min_length=1, max_length=100)]
 Spice = Annotated[int, Field(ge=0, le=5, description="0 = not spicy, 5 = hottest")]
@@ -73,15 +73,15 @@ class RestaurantSummary(BaseModel):
     rating: float
     distance_km: float
     open_hours: str
-    open_now: bool
+    open_now: bool  # takes orders now; the one field to read
 
 
 class RestaurantOut(RestaurantSummary):
     city: str
     description: str
     price_band: int
-    is_open: bool
-    accepting_orders: bool
+    is_open: bool  # the dataset's own flag
+    accepting_orders: bool  # the same as open_now, kept for older clients
 
 
 class RestaurantMatch(RestaurantSummary):
@@ -92,6 +92,7 @@ class RestaurantMatch(RestaurantSummary):
 class NoResultsReason(BaseModel):
     blocking_filters: list[str]  # removing any one of these gives results
     message: str
+    blocked_by: list[str] = []  # why every match is unsafe: "peanut", "jain diet"
 
 
 class SearchResponse(BaseModel):
@@ -102,6 +103,7 @@ class SearchResponse(BaseModel):
     no_results_reason: NoResultsReason | None
     allergen_note: str = ALLERGEN_NOTE
     warnings: list[Notice]
+    untagged: Untagged | None = None
 
 
 class MenuResponse(BaseModel):
@@ -109,3 +111,4 @@ class MenuResponse(BaseModel):
     dishes: list[MenuDish]
     allergen_note: str = ALLERGEN_NOTE
     warnings: list[Notice]
+    untagged: Untagged | None = None

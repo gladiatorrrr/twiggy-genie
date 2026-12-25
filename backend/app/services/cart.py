@@ -12,10 +12,12 @@ from app.schemas.cart import CartChange, CartLine, CartResponse
 from app.services.catalog import (
     allergy_warnings,
     dish_out,
+    hidden_by_name,
     require_orderable,
     restaurant_out,
     restaurant_warnings,
     travel_time,
+    untagged,
 )
 
 
@@ -62,6 +64,7 @@ def cart_out(cart: Cart | None, user: User, extra: Extra | None = None) -> CartR
             warnings=[],
         )
     total = cart_total(cart)
+    hidden = hidden_by_name(cart.restaurant.dishes, user, extra)
     return CartResponse(
         restaurant=restaurant_out(cart.restaurant, user),
         items=[
@@ -77,7 +80,8 @@ def cart_out(cart: Cart | None, user: User, extra: Extra | None = None) -> CartR
         default_budget=user.default_budget,
         over_budget=is_over_budget(total, user),
         high_value=is_high_value(total),
-        warnings=restaurant_warnings(cart.restaurant, user) + allergy_warnings(user, extra),
+        warnings=restaurant_warnings(cart.restaurant, user) + allergy_warnings(user, extra, hidden),
+        untagged=untagged(user, extra, hidden),
     )
 
 

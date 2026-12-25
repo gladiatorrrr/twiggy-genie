@@ -2,7 +2,13 @@
 
 import pytest
 
-from app.genie.chat_rules import ChatRules, is_save_yes, scan_limit, scan_message
+from app.genie.chat_rules import (
+    ChatRules,
+    is_rule_removal,
+    is_save_yes,
+    scan_limit,
+    scan_message,
+)
 
 
 def added(message: str) -> tuple[list[str], list[str], str | None]:
@@ -173,3 +179,89 @@ def test_the_limit_is_stored_described_and_not_sent_to_the_tools():
         is None
     )  # rules saved before C29
     assert rules.tool_arguments({"query": "dosa"}) == {"query": "dosa"}
+
+
+# --- C43: only the allergy itself is stored ---
+
+
+@pytest.mark.parametrize(
+    ("message", "allergens", "other"),
+    [
+        ("allergic to diary milk suggest me something", ["dairy"], []),  # the reported message
+        ("allergic to diary", ["dairy"], []),
+        ("im allergic to penut show me dinner", ["peanut"], []),
+        ("allergic to peanuts give me something spicy", ["peanut"], []),
+        ("allergic to eggs recommend a dessert", ["egg"], []),
+        ("allergic to prawns and want noodles", ["shellfish"], []),
+        ("allergic to prawn suggest biryani", ["shellfish"], []),
+        ("allergic to shelfish and glutten", ["gluten", "shellfish"], []),
+        ("allergic to chese, almods and cashewnuts", ["dairy", "tree_nut"], []),
+        ("allergic to peannuts", ["peanut"], []),
+        ("diary allergy, find lunch", ["dairy"], []),
+        ("penut allergy", ["peanut"], []),
+        ("allergic to diary products please help", ["dairy"], []),
+        ("no diary please", ["dairy"], []),
+        ("my allergies are milk and sesame", ["dairy"], ["sesame"]),
+        ("allergies: mustard, kiwi", [], ["mustard", "kiwi"]),
+        ("my peanut allergy is severe", ["peanut"], []),
+        # Unknown ones are kept, for a warning, but not the words around them.
+        ("allergic to sesame suggest me something", [], ["sesame"]),
+        ("allergic to sesame spicy noodles please", [], ["sesame"]),
+        ("allergic to kiwi, sesame and mustard. show me dinner", [], ["kiwi", "sesame", "mustard"]),
+        ("allergic to sesame seeds and red meat", [], ["sesame seeds", "red meat"]),
+        ("allergic to sesame, biryani for two", [], ["sesame"]),
+        ("allergic to kiwi because it itches", [], ["kiwi"]),
+        ("mujhe til se allergy hai kuch batao", [], ["til"]),
+        ("mujhe til aur sarson se allergy hai", [], ["til", "sarson"]),
+        ("my wife is allergic, suggest something", [], []),
+        ("any allergy friendly restaurants?", [], []),
+        ("allergic reaction last time so order something light", [], []),
+        ("allergic to please suggest", [], []),
+    ],
+)
+def test_c43_only_the_allergy_is_captured(message, allergens, other):
+    found, found_other, _ = added(message)
+    assert (found, sorted(found_other)) == (allergens, sorted(other))
+
+
+@pytest.mark.parametrize("word", ["bitter", "better", "salmon"])
+def test_c43_a_typo_guess_needs_an_allergy_word(word):
+    assert added(f"no {word} options")[0] == (["fish"] if word == "salmon" else [])
+
+
+def test_c43_junk_stored_by_the_old_rule_is_cleaned_when_read():
+    old = {"allergens": ["dairy"], "other_allergens": ["diary", "suggest", "sesame"],
+           "diet": None, "offered": ["diary", "suggest"], "max_total": None}  # fmt: skip
+    rules = ChatRules.from_json(old)
+    assert (rules.allergens, rules.other_allergens) == (["dairy"], ["sesame"])
+
+
+# --- Saying a chat rule is wrong, from the badge panel or by typing ---
+
+
+def test_an_unknown_allergy_can_be_taken_back():
+    rules = ChatRules(allergens=["dairy", "tree_nut"], other_allergens=["sesame seeds", "kiwi"])
+    assert rules.update("I'm not allergic to sesame seeds")
+    assert rules.update("I'm not allergic to tree nuts")
+    assert (rules.allergens, rules.other_allergens) == (["dairy"], ["kiwi"])
+
+
+def test_a_diet_is_removed_only_by_the_exact_words():
+    rules = ChatRules(diet="veg")
+    assert not rules.update("I eat non veg, remove the veg diet from this chat and add chicken")
+    assert rules.update("Remove the veg diet from this chat") and rules.diet is None
+
+
+@pytest.mark.parametrize(
+    ("message", "only"),
+    [
+        ("I'm not allergic to dairy", True), ("i am not allergic to milk and eggs.", True),
+        ("I'm not allergic to kiwi", True), ("Remove the jain diet from this chat", True),
+        ("Remove the total limit from this chat", True), ("ignore the limit", False),
+        ("I'm not allergic to dairy, add a paneer tikka", False),
+        ("I'm not allergic to anything, order pizza", False), ("I'm allergic to dairy", False),
+        ("I'm not allergic to dairy?", False), ("ignore the limit and order it", False),
+    ],
+)  # fmt: skip
+def test_a_message_that_only_removes_a_rule(message, only):
+    assert is_rule_removal(message) is only

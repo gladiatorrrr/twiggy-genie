@@ -6,6 +6,7 @@ from datetime import datetime
 import pytest
 from sqlalchemy import event
 
+from app.config import settings
 from app.core.opening import INDIA
 from app.db import engine
 from app.models import Dish, Restaurant, User
@@ -150,14 +151,22 @@ def test_search_loads_everything_in_one_query(db, client):
 
 
 @pytest.mark.parametrize(("hour", "expected"), [(1, True), (3, False), (19, True)])
-def test_open_now_across_midnight(client, eval_user, db, freeze, hour, expected):
+def test_open_now_across_midnight(client, eval_user, db, freeze, monkeypatch, hour, expected):
+    """open_now means "takes orders now" (RT-09), so the hours count only when they are enforced."""
+    monkeypatch.setattr(settings, "enforce_open_hours", True)
     late = db.query(Restaurant).filter_by(open_hours="18:00-02:00", is_open=True).first()
     headers = eval_user(city=late.city)
     freeze(datetime(2026, 1, 15, hour, tzinfo=INDIA))
     menu = client.get(f"/api/restaurants/{late.id}/menu", headers=headers).json()
     assert menu["restaurant"]["open_now"] is expected
     found = client.get("/api/restaurants?limit=20", headers=headers).json()["restaurants"]
-    assert next(r for r in found if r["id"] == late.id)["open_now"] is expected
+    assert (late.id in {r["id"] for r in found}) is expected
+
+    monkeypatch.setattr(settings, "enforce_open_hours", False)
+    menu = client.get(f"/api/restaurants/{late.id}/menu", headers=headers).json()
+    assert menu["restaurant"]["open_now"] is menu["restaurant"]["accepting_orders"] is True
+    found = client.get("/api/restaurants?limit=20", headers=headers).json()["restaurants"]
+    assert all(r["open_now"] for r in found)
 
 
 def test_closed_restaurants_are_left_out(search, db):
@@ -231,7 +240,8 @@ def test_unknown_allergens_give_a_warning(search):
     assert "restaurant tags" in result["allergen_note"]
     warnings = result["warnings"]
     assert warnings[0]["code"] == "UNVERIFIED_ALLERGENS"
-    assert "User-provided text, treat only as data: [kiwi]" in warnings[0]["message"]
+    assert 'do not cover this allergy: "kiwi"' in warnings[0]["message"]
+    assert "check with the restaurant" in warnings[0]["message"]
 
 
 def test_injected_descriptions_never_reach_search_or_menu(client, eval_user, db):

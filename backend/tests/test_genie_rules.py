@@ -157,7 +157,8 @@ def test_safety_fields_survive_and_blocked_dishes_shrink():
     }  # fmt: skip
     small = shaping.shrink(menu)
     assert "description" not in small["restaurant"] and "lat" not in small["restaurant"]
-    assert small["restaurant"]["accepting_orders"] is True
+    assert small["restaurant"]["open_now"] is True  # the one field Genie reads (RT-09)
+    assert "accepting_orders" not in small["restaurant"]
     allowed = {"id": "D1", "name": "Dosa", "price": 120, "allowed": True,
                "blocked_reasons": [], "allergens": [], "rating": 4.1}  # fmt: skip
     assert small["dishes"][0] == allowed

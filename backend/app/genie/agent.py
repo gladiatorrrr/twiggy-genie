@@ -12,12 +12,18 @@ Decisions made by code, never by the model:
 - add_to_cart runs only if the user asked to order, for a dish they saw or named (adding.py);
 - a total above the limit or the budget gets a separate question, written by code;
 - allergies and a diet the user states in the chat are read by code (chat_rules.py) and added to
-  every safety-checked tool call, and saved to the profile only after an explicit "save it".
+  every safety-checked tool call, and saved to the profile only after an explicit "save it";
+- a reply never promises safety, says "added" before it is, or calls an open restaurant closed
+  (honest.py);
+- once there is a cart or a preview, the reply names only its dishes; a blocked dish gets the real
+  reason from the tool result; a stated total limit is named when it stops a dish (facts.py);
+- an allergy that restaurants do not tag is said so in the reply, with the dishes hidden (C44).
 """
 
 import asyncio
 import json
 import logging
+import re
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -27,13 +33,22 @@ from typing import Any
 from anyio import CancelScope, to_thread
 
 from app.config import settings
+from app.core.hinglish import is_hinglish
+from app.core.ingredients import base_name, same_allergy, untagged_note
 from app.db import SessionLocal
-from app.genie import gate, grounding, shaping, store, total_limit
-from app.genie.adding import CARDS, Adding
-from app.genie.chat_rules import CHECKED_TOOLS, ChatRules, is_save_yes
+from app.genie import facts, gate, grounding, honest, shaping, store, total_limit
+from app.genie.adding import CARDS, USUAL, Adding, asks_to_order
+from app.genie.chat_rules import (
+    CHECKED_TOOLS,
+    ChatRules,
+    is_rule_removal,
+    is_save_yes,
+    scan_message,
+)
 from app.genie.llm import LLM, Completion, LLMUnavailable, TextDelta, parse_arguments
 from app.genie.mcp_client import MCPTools
 from app.genie.prompt import Profile, profile_changes, state_block, system_prompt
+from app.genie.small_talk import friendly
 
 logger = logging.getLogger("twiggy.genie")
 
@@ -57,6 +72,7 @@ NOT_PLACED = {
     "RESTAURANT_CLOSED": "the restaurant is not taking orders right now",
     "OVER_CHAT_LIMIT": "the total is over the limit you set in this chat",
 }
+BLOCKED_CODES = {"ALLERGEN_BLOCKED", "DIET_BLOCKED"}
 # Their results are also sent to the web app as a "results" event, for the dish cards.
 RESULT_TOOLS = {"search_restaurants", "get_menu"}
 BUSY_MESSAGE = (
@@ -68,6 +84,7 @@ QUOTA_MESSAGE = (
 BAD_OUTPUT_MESSAGE = (
     "Genie's AI sent a reply Twiggy could not use. Please try again, or say it another way."
 )
+LONG_MESSAGE = 200  # characters: such a message gets a second try, not a dish list (RT-11)
 UNAVAILABLE_MESSAGE = "Genie could not reach the AI service. Please try again shortly."
 
 
@@ -119,7 +136,46 @@ class Usage:
     stop_searching: str | None = None  # why later searches in this turn are not run (C35)
     not_here: bool = False  # a search said the city does not have the dish or cuisine
     found: list[dict[str, Any]] = field(default_factory=list)  # the last dishes a tool offered
+    hinglish: bool = False  # the user's message is in Hinglish or Hindi: code replies in Hinglish
     replaced: int = 0  # replies that named what the chat had not seen, replaced by code (C36)
+
+    untagged: dict[str, None] = field(default_factory=dict)  # allergies restaurants do not tag
+    hidden: dict[str, None] = field(default_factory=dict)  # dishes hidden for them, by name (C44)
+
+    added: bool = False  # add_to_cart put a dish in the cart in this turn (RT-06)
+    corrected: bool = False  # the model was told once that its reply is not true
+    blocked: dict[str, facts.Blocked] = field(default_factory=dict)  # refused dishes, and why
+    over_limit: str | None = None  # the user's total limit stopped this, said for the reply
+    too_dear: tuple[str, int] | None = None  # the last search: this dish, not at this price
+    cart: dict[str, Any] = field(default_factory=dict)  # as the last add_to_cart left it
+    preview_shown: bool = False  # preview_order worked in this turn
+    open: set[str] = field(default_factory=set)  # restaurants the results say take orders (RT-09)
+    closed: set[str] = field(default_factory=set)
+
+    def saw(self, data: dict[str, Any]) -> None:
+        """Remember what a result said about untagged allergies, and which restaurants are open."""
+        for place in [*(data.get("restaurants") or []), data.get("restaurant") or {}]:
+            if place.get("name") and place.get("open_now") is not None:
+                (self.open if place["open_now"] else self.closed).add(str(place["name"]))
+        for dish in data.get("dishes") or []:  # a menu names its blocked dishes, with reasons
+            if dish.get("allowed") is False:
+                self.block(str(dish["name"]), facts.reasons_in(dish.get("blocked_reasons") or []))
+        found = data.get("untagged") or (data.get("cart") or {}).get("untagged") or {}
+        self.untagged |= dict.fromkeys(found.get("allergies") or [])
+        self.hidden |= dict.fromkeys(found.get("hidden_dishes") or [])
+
+    def block(
+        self, name: str, why: tuple[str, ...], every: bool = False, tried: bool = False
+    ) -> None:
+        if why:
+            name = base_name(name).lower()
+            self.blocked[name] = facts.Blocked(name, why, every, tried)
+
+    def refused(self) -> list[facts.Blocked]:
+        """The blocked dishes, without those of which another one turned out to be allowed."""
+        offered = [*self.found, *(line["dish"] for line in self.cart.get("items") or [])]
+        names = " | ".join(str(dish.get("name")).lower() for dish in offered)
+        return [b for b in self.blocked.values() if b.name not in names]
 
     def add(self, completion: Completion) -> None:
         self.tokens_in += completion.tokens_in
@@ -134,6 +190,10 @@ class Usage:
 
 AUTO_PREVIEW_TEXT = (
     "\n\nHere is your order preview. Reply yes to place it, or tell me what to change."
+)
+AUTO_PREVIEW_HINGLISH = (
+    "\n\nYeh raha aapke order ka preview. Place karne ke liye haan likhiye, ya batayein kya "
+    "badalna hai."
 )
 HIDDEN_NOTE = (
     " The user sees only the first {shown} of these {count} dishes, up to {last}: never name or "
@@ -161,19 +221,56 @@ def not_available(data: dict[str, Any]) -> str | None:
     return None
 
 
+def only_unsafe(data: dict[str, Any]) -> bool:
+    """Dishes matched, and every one breaks the user's diet or allergies."""
+    return (data.get("no_results_reason") or {}).get("blocking_filters") == ["diet_and_allergens"]
+
+
+def only_too_dear(data: dict[str, Any]) -> bool:
+    """Dishes matched, and only the price limit of the search left them out."""
+    return (data.get("no_results_reason") or {}).get("blocking_filters") == ["max_price"]
+
+
 def found_nothing(data: dict[str, Any]) -> bool:
     return not data.get("restaurants")
 
 
-def placed_reply(order: dict[str, Any], already: bool = False) -> str:
+def placed_reply(order: dict[str, Any], already: bool = False, hinglish: bool = False) -> str:
     """The reply to a placed order, written from the order itself (C38)."""
     items = ", ".join(f"{line['quantity']} x {line['name']}" for line in order.get("items") or [])
     where = f" from {order['restaurant_name']}" if order.get("restaurant_name") else ""
     eta = order.get("eta_minutes")
+    if hinglish:
+        lead = "Yeh order pehle hi place ho chuka hai" if already else "Order ho gaya"
+        arrives = f" Karib {eta} minutes mein pahunchega." if eta else ""
+        return (f"{lead}: {items}{where}, ₹{order.get('total', 0):,}.{arrives} "
+                "Aap ise neeche track kar sakte hain.")  # fmt: skip
     arrives = f" It should arrive in about {eta} minutes." if eta else ""
     lead = "This order was already placed" if already else "Order placed"
     return (f"{lead}: {items}{where}, ₹{order.get('total', 0):,}.{arrives} "
             "You can follow it below.")  # fmt: skip
+
+
+# What a restaurant chip in the web app sends. Code opens the menu: there is nothing to decide.
+MENU_REQUEST = re.compile(r"show the menu of [^\[\]]{1,100} \[(R\d{3,6})\]", re.I)
+
+
+def removed_reply(message: str, changed: bool, dropped: bool, profile: Profile) -> str:
+    """The reply to "I'm not allergic to dairy": what changed, and what the profile still blocks."""
+    reply = ("Done. This chat no longer has that rule." if changed
+             else "This chat had no such rule.")  # fmt: skip
+    removed = scan_message(message)[1]
+    named = [*sorted(a.value for a in removed.allergens), *removed.other]
+    if still := [
+        a
+        for a in (*profile.allergens, *profile.other_allergens)
+        if any(a == name or same_allergy(a, name) for name in named)
+    ]:
+        reply += (f" Your profile still has {', '.join(still)}, so every order keeps checking it. "
+                  "You can change that in your profile.")  # fmt: skip
+    if dropped:
+        reply += " Your order preview was cancelled: ask for a new one when you are ready."
+    return reply
 
 
 def search_key(name: str, arguments: dict[str, Any] | None) -> str | None:
@@ -183,6 +280,11 @@ def search_key(name: str, arguments: dict[str, Any] | None) -> str | None:
         return None
     used = {k: v for k, v in arguments.items() if v not in (None, [], "")}
     return json.dumps(used, sort_keys=True, ensure_ascii=False)
+
+
+def diet_blocks(profile: Profile, rules: ChatRules) -> bool:
+    """False when both diets are nonveg: that blocks nothing, so it is never the reason."""
+    return any(diet not in (None, "nonveg") for diet in (profile.diet, rules.diet))
 
 
 _catalog: grounding.Catalog | None = None
@@ -216,7 +318,7 @@ class Genie:
     ) -> AsyncIterator[Event]:
         started = time.monotonic()
         deadline = started + settings.genie_turn_seconds
-        usage = Usage()
+        usage = Usage(hinglish=is_hinglish(message))
         said: list[str] = []
         error_code: str | None = None
         pending = start.pending
@@ -234,7 +336,9 @@ class Genie:
         # Code, not the model, reads allergies and diet from the message, before anything else.
         rules = ChatRules.from_json(start.chat_rules)
         preview_dropped = False
-        if rules.update(message):
+        untagged_before = set(rules.other_allergens)
+        rules_changed = rules.update(message)
+        if rules_changed:
             await db(store.save_chat_rules, cid, rules.to_json())
             if pending is not None:  # it was checked with fewer rules: preview again
                 await remember(None)
@@ -244,7 +348,7 @@ class Genie:
             if changed and pending is not None:  # it was checked against the old profile
                 await remember(None)
                 preview_dropped = True
-        if not rules.is_empty():
+        if rules_changed or not rules.is_empty():  # also when the last rule was just removed
             yield Event("chat_rules", {"allergens": rules.allergens,
                                        "other_allergens": rules.other_allergens,
                                        "diet": rules.diet,
@@ -265,11 +369,30 @@ class Genie:
                         f"Saved to your profile: {', '.join(to_save)}. From now on every search, "
                         "cart and order checks it, in any chat."
                     )
+                    if usage.hinglish:
+                        reply = (
+                            f"Profile mein save ho gaya: {', '.join(to_save)}. Ab har search, cart "
+                            "aur order mein yeh check hoga, kisi bhi chat mein."
+                        )
                     said.append(reply)
                     saved = {"allergens": profile.allergens,
                              "other_allergens": profile.other_allergens}  # fmt: skip
                     yield Event("profile_updated", saved)
                     yield Event("text", {"delta": reply})
+                elif is_rule_removal(message):
+                    reply = removed_reply(message, rules_changed, preview_dropped, profile)
+                    said.append(reply)
+                    yield Event("text", {"delta": reply})
+                elif menu := MENU_REQUEST.fullmatch(message.strip()):
+                    async for event in self._open_menu(
+                        tools, menu.group(1).upper(), usage, turn, cid, rules, start, said
+                    ):
+                        yield event
+                elif gate.needs_clear_answer(pending, turn, message):
+                    assert pending
+                    question = gate.clear_answer_question(pending)
+                    said.append(question)
+                    yield Event("text", {"delta": question})
                 elif gate.needs_ack_question(pending, turn, message):
                     assert pending
                     question = gate.ack_question(pending, settings.high_value_limit, profile.budget)
@@ -327,6 +450,14 @@ class Genie:
                         tools, usage, turn, cid, rules, lambda: pending, remember, said,
                     ):  # fmt: skip
                         yield event
+                if new_untagged := [a for a in rules.other_allergens if a not in untagged_before]:
+                    usage.untagged |= dict.fromkeys(new_untagged)  # say so even without a search
+                if usage.untagged:
+                    note = "\n\n" + untagged_note(
+                        list(usage.untagged), sorted(usage.hidden), usage.hinglish
+                    )
+                    said.append(note)
+                    yield Event("text", {"delta": note})
                 # Offer once to save new chat allergies, unless a preview awaits its yes.
                 new = rules.not_in_profile(profile.allergens, profile.other_allergens)
                 if new and pending is None:
@@ -336,6 +467,11 @@ class Genie:
                         f"\n\nI'll keep avoiding {', '.join(new)} in this chat. To have every "
                         'order check it, say "save it" and I will add it to your profile.'
                     )
+                    if usage.hinglish:
+                        offer = (
+                            f"\n\nIs chat mein {', '.join(new)} avoid hota rahega. Har order mein "
+                            'yeh check chahiye, toh "save it" likhiye: profile mein save ho jayega.'
+                        )
                     said.append(offer)
                     yield Event("save_offer", {"allergens": new})
                     yield Event("text", {"delta": offer})
@@ -370,6 +506,42 @@ class Genie:
             "latency_ms": round((time.monotonic() - started) * 1000),
         })  # fmt: skip
 
+    async def _open_menu(
+        self, tools: MCPTools, restaurant_id: str, usage: Usage, turn: int, cid: uuid.UUID,
+        rules: ChatRules, start: store.TurnStart, said: list[str],
+    ) -> AsyncIterator[Event]:  # fmt: skip
+        """A restaurant chip was clicked: its menu as cards, checked with the chat's rules like any
+        menu, and without the model."""
+        arguments = rules.tool_arguments({"restaurant_id": restaurant_id})
+        usage.trace_ids += 1
+        trace_id = f"{turn}.{usage.trace_ids}"
+        yield Event("tool_call", {"id": trace_id, "name": "get_menu", "args": arguments,
+                                  "auto": True})  # fmt: skip
+        usage.tool_calls += 1
+        is_error, data = await asyncio.wait_for(tools.call("get_menu", arguments), 30)
+        usage.saw(data)
+        summary = shaping.summary("get_menu", data, is_error)
+        await db(store.save_tool_call, cid, turn, "get_menu", arguments, summary)
+        yield Event("tool_result", {
+            "id": trace_id, "name": "get_menu", "ok": not is_error, "auto": True,
+            "summary": summary, "code": data.get("code") if is_error else None,
+        })  # fmt: skip
+        if is_error:
+            reply = "I could not open that menu. Try another restaurant, or tell me what to find."
+        else:
+            shown = shaping.for_tool("get_menu", data)
+            offered = grounding.found_dishes("get_menu", shown)
+            cards = Adding("", await catalog(), shown=dict(start.cards_shown or {}))
+            cards.show(offered)  # so that "add the dosa" may add one of them (C39)
+            await db(store.save_cards_shown, cid, cards.shown)
+            yield Event("results", {"id": trace_id, "tool": "get_menu", "data": shown})
+            name = (data.get("restaurant") or {}).get("name") or "this restaurant"
+            reply = (f"Here is the menu of {name}. Which one would you like?" if offered
+                     else f"Nothing on the menu of {name} fits your diet and allergies."
+                     )  # fmt: skip
+        said.append(reply)
+        yield Event("text", {"delta": reply})
+
     async def _loop(
         self, tools: MCPTools, messages, schemas, deadline, usage: Usage, said: list[str],
         turn: int, message: str, current_pending, remember, cid: uuid.UUID, rules: ChatRules,
@@ -383,14 +555,47 @@ class Genie:
                 if not isinstance(part, TextDelta):  # text is held until it is checked (C36)
                     completion = part
             assert completion is not None
+            completion.text = facts.plain_spaces(completion.text)
             usage.add(completion)
-            text = await self._checked(completion, messages, usage, rules, profile)
+            text, retry = await self._checked(completion, messages, usage, rules, profile, message)
+            if retry:  # one more try, only for a long message (RT-11)
+                usage.corrected = True
+                messages.append({"role": "system", "content": retry})
+                continue
+            may_block = diet_blocks(profile, rules)
+            if completion.tool_calls:
+                if not usage.added:
+                    text = honest.without_claims(text)  # "Adding it now": say it once it worked
+                if facts.names_new_dish(text, message, adding.catalog):
+                    text = ""  # the dish is not chosen yet
+            elif wrong := self._not_true(text, usage, may_block):
+                if not usage.corrected:  # the model gets one chance to do it, or to say it right
+                    usage.corrected = True
+                    messages += [{"role": "assistant", "content": text},
+                                 {"role": "system", "content": wrong}]  # fmt: skip
+                    continue
+                text = self._made_true(text, usage, may_block)
+            if text.strip() and not completion.tool_calls:
+                text = self._as_the_tools_say(
+                    text, message, usage, rules, may_block, adding, current_pending()
+                )
+                past = adding.past_orders
+                text = friendly(
+                    text, message,
+                    usual=past[0]["restaurant"] if past and turn == 1 else None,
+                    wants_food=usage.tool_calls > 0 or bool(USUAL.search(message.lower()))
+                    or asks_to_order(message, adding.catalog),
+                )  # fmt: skip
             if text:
                 said.append(text)
                 yield Event("text", {"delta": text})
             if not completion.tool_calls:
                 if not text.strip():
-                    fallback = "Sorry, I did not get that. Could you say it another way?"
+                    fallback = (
+                        "Maaf kijiye, samajh nahi aaya. Dusre tareeke se batayenge?"
+                        if usage.hinglish
+                        else "Sorry, I did not get that. Could you say it another way?"
+                    )
                     said.append(fallback)
                     yield Event("text", {"delta": fallback})
                 return
@@ -413,29 +618,140 @@ class Genie:
                 said.append("\n\n")
                 yield Event("text", {"delta": "\n\n"})
         stuck = "I could not finish that in one go. Could you tell me a little more specifically?"
+        if usage.hinglish:
+            stuck = "Yeh ek baar mein poora nahi ho paya. Thoda aur detail mein batayenge?"
+        stuck = self._with_limit(stuck, usage, rules)
         said.append(stuck)
         yield Event("text", {"delta": stuck})
 
+    @staticmethod
+    def _with_limit(text: str, usage: Usage, rules: ChatRules) -> str:
+        """RT-04: a dish that the user's total limit stopped is said to be, with the amount."""
+        limit = rules.max_total
+        if not limit or facts.says_limit(text, limit):
+            return text
+        if usage.over_limit is not None:
+            line = facts.limit_line(usage.over_limit, limit, usage.hinglish)
+        elif usage.too_dear:
+            line = grounding.too_dear_reply(*usage.too_dear, limit, usage.hinglish, ask=False)
+        else:
+            return text
+        return f"{line}\n\n{text}"
+
+    def _as_the_tools_say(
+        self, text: str, message: str, usage: Usage, rules: ChatRules, may_block: bool,
+        adding: Adding, pending: gate.PendingPreview | None,
+    ) -> str:  # fmt: skip
+        """The final reply, made to match this turn's tool results: the dish in the cart or the
+        preview, the real reason for a blocked dish, and the user's limit."""
+        blocked = usage.refused()
+        cart, previewed = {}, False
+        if usage.cart_changed or usage.preview_shown:
+            cart, previewed = usage.cart, usage.preview_shown
+        elif pending is not None and facts.asks_to_place(text):  # about the earlier preview
+            cart, previewed = adding.cart, adding.cart.get("total") == pending.total
+        wrong = facts.names_other_dish(text, cart, adding.catalog, usage.open | usage.closed)
+        if wrong:
+            usage.replaced += 1
+            logger.warning("Genie reply replaced: it named %s, not what is in the cart", wrong)
+            asked = [b for b in blocked if facts.asked_for(message, b)]
+            why = facts.why_missing(message, asked, usage.hinglish)
+            text = grounding.cart_reply(cart, previewed, usage.hinglish)
+            text = f"{why}\n\n{text}" if why else text
+        else:
+            text = facts.with_real_reasons(
+                text, message, blocked, adding.catalog, may_block, usage.hinglish
+            )
+        return self._with_limit(text, usage, rules)
+
+    @staticmethod
+    def _not_true(text: str, usage: Usage, may_block: bool) -> str | None:
+        """What a final reply gets wrong about this turn, written for the model, or None."""
+        if not usage.added and honest.claims_adding(text):
+            return (
+                "That reply was not sent: it says a dish is being added, but add_to_cart has not "
+                "worked in this turn. If the user asked to order the dish, call add_to_cart now, "
+                "then preview_order. Otherwise reply without saying it is added."
+            )
+        if honest.calls_open_closed(text, usage.open, usage.closed):
+            return (
+                "That reply was not sent: it calls restaurants closed that take orders now "
+                f"({', '.join(sorted(usage.open)[:8])}). Reply again and say they take orders now."
+            )
+        if not may_block and not usage.blocked and facts.says_diet_blocks(text):
+            return (
+                "That reply was not sent: it gives the user's diet as a reason, but their diet is "
+                "nonveg, which allows every dish. Reply again with the reason a tool result gave, "
+                "or say that you do not know the reason."
+            )
+        return None
+
+    @staticmethod
+    def _made_true(text: str, usage: Usage, may_block: bool) -> str:
+        if not usage.added and honest.claims_adding(text):
+            kept = honest.without_claims(text)
+            plain = "Nothing new went into your cart just now. Which dish shall I add?"
+            text = f"{kept}\n\n{plain}".strip()
+        if honest.calls_open_closed(text, usage.open, usage.closed):
+            text = honest.say_open(text, usage.open, usage.closed)
+        if not may_block and not usage.blocked and facts.says_diet_blocks(text):
+            text = facts.without_false_reasons(text, [], _catalog, may_block) or (
+                "I could not find that one, but not because of your diet: nonveg allows every "
+                "dish. What else would you like?"
+            )
+        return text
+
     async def _checked(
-        self, completion: Completion, messages, usage: Usage, rules: ChatRules, profile: Profile
-    ) -> str:
-        """The model's text, if the chat has seen every dish, price and time in it. Otherwise a
-        reply written by code, or nothing when tool calls follow (C36)."""
+        self, completion: Completion, messages, usage: Usage, rules: ChatRules, profile: Profile,
+        message: str,
+    ) -> tuple[str, str | None]:  # fmt: skip
+        """(text, None): the model's text, if the chat has seen every dish, price and time in it.
+        Otherwise what is left without those sentences, or a reply written by code, or nothing
+        when tool calls follow (C36). ("", why): the model should answer again."""
         text = completion.text
         if not text.strip():
-            return text
+            return text, None
         seen = grounding.Seen.of(messages[1:])  # all but the system prompt
-        problems = grounding.unsupported(
-            text, seen, await catalog(), (profile.budget, rules.max_total)
-        )
-        if not problems:
-            return text
+        limits = (profile.budget, rules.max_total)
+        problems = grounding.unsupported(text, seen, await catalog(), limits)
+        if not problems or (usage.tool_calls == 0 and grounding.offers_nothing(message, problems)):
+            return honest.no_promises(text), None
         usage.replaced += 1
         logger.warning("Genie reply replaced: it named %s, which the chat had not seen", problems)
         if completion.tool_calls:
-            return ""
-        cuisines = [] if usage.found else await db(store.cuisines_in, profile.city)
-        return grounding.safe_reply(profile.city, cuisines, usage.found, usage.not_here)
+            return "", None
+        long = len(message) >= LONG_MESSAGE
+        if not usage.added:  # RT-11: keep the answer, and drop only the made-up part
+            rest = grounding.without_unseen(text, seen, await catalog(), limits)
+            if rest and (long or any((await catalog()).mentioned(rest))):
+                if "?" not in rest:  # the question went with the made-up part
+                    rest += ("\n\nIske badle kya chahenge?" if usage.hinglish
+                             else "\n\nWhat would you like instead?")  # fmt: skip
+                return honest.no_promises(rest), None
+            if long and not usage.corrected:
+                # The note must not quote the made-up part: it would then count as seen.
+                return "", (
+                    "That reply was not sent: it named a dish, price or time that no tool "
+                    "returned. Answer the user's message again, in a few sentences. Name only "
+                    "dishes, prices and times from the tool results, and say why if a dish they "
+                    "asked for is blocked."
+                )
+        blocked = [b for b in usage.refused() if facts.asked_for(message, b)]
+        if usage.added:  # never a list of other dishes: the next yes is about this cart
+            reply = grounding.cart_reply(usage.cart, usage.preview_shown, usage.hinglish)
+        elif usage.too_dear:
+            reply = grounding.too_dear_reply(*usage.too_dear, rules.max_total, usage.hinglish)
+        elif long:  # never a dish list as the answer to a long message
+            reply = ("Iske badle kya chahenge? Dish ya cuisine bataiye." if usage.hinglish
+                     else "What would you like me to search for? A dish or a cuisine is enough."
+                     )  # fmt: skip
+        else:
+            cuisines = [] if usage.found else await db(store.cuisines_in, profile.city)
+            not_here = usage.not_here and not blocked  # blocked is the reason, not "not found"
+            reply = grounding.safe_reply(profile.city, cuisines, usage.found, not_here,
+                                         usage.hinglish)  # fmt: skip
+        reason = facts.why_missing(message, blocked, usage.hinglish)
+        return (f"{reason}\n\n{reply}" if reason else reply), None
 
     async def _remember_preview(self, data: dict[str, Any], turn: int, remember) -> Event:
         preview = gate.from_preview_result(data, turn)
@@ -462,13 +778,18 @@ class Genie:
             return
         arguments = rules.tool_arguments({})
         if await total_limit.check("preview_order", arguments, rules, tools, None, db):
-            return  # over the chat's limit: the reply already has to deal with the cart
+            if not facts.says_limit("".join(said), rules.max_total or 0):  # RT-04
+                line = "\n\n" + facts.limit_line("", rules.max_total or 0, usage.hinglish)
+                said.append(line)
+                yield Event("text", {"delta": line})
+            return
         usage.trace_ids += 1
         trace_id = f"{turn}.{usage.trace_ids}"
         yield Event("tool_call", {"id": trace_id, "name": "preview_order", "args": arguments,
                                   "auto": True})  # fmt: skip
         usage.tool_calls += 1
         is_error, data = await tools.call("preview_order", arguments)
+        usage.saw(data)
         summary = shaping.summary("preview_order", data, is_error)
         await db(store.save_tool_call, cid, turn, "preview_order", arguments, summary)
         yield Event("tool_result", {"id": trace_id, "name": "preview_order", "ok": not is_error,
@@ -477,8 +798,9 @@ class Genie:
         if is_error:  # an empty cart, or a dish the rules now refuse: nothing to show
             return
         yield await self._remember_preview(data, turn, remember)
-        said.append(AUTO_PREVIEW_TEXT)
-        yield Event("text", {"delta": AUTO_PREVIEW_TEXT})
+        text = AUTO_PREVIEW_HINGLISH if usage.hinglish else AUTO_PREVIEW_TEXT
+        said.append(text)
+        yield Event("text", {"delta": text})
 
     async def _place_confirmed(
         self, tools: MCPTools, pending: gate.PendingPreview, usage: Usage, turn: int,
@@ -539,7 +861,7 @@ class Genie:
                 "total": data.get("total"), "eta_minutes": data.get("eta_minutes"),
                 "restaurant_name": data.get("restaurant_name"),
             })  # fmt: skip
-            reply = placed_reply(data, already=already)
+            reply = placed_reply(data, already=already, hinglish=usage.hinglish)
         said.append(reply)
         yield Event("text", {"delta": reply})
 
@@ -625,6 +947,10 @@ class Genie:
             blocked = await total_limit.check(call.name, arguments, rules, tools,
                                               current_pending(), db)  # fmt: skip
             code = total_limit.CODE if blocked else None
+        if code == total_limit.CODE and call.name in ("add_to_cart", "preview_order"):
+            what = await db(store.dish_facts, str((arguments or {}).get("dish_id", "")))
+            usage.over_limit = (f"{(arguments or {}).get('quantity', 1)} x {what['name']}"
+                                if what else "")  # fmt: skip
         if blocked:
             await db(store.save_tool_call, cid, turn, call.name, arguments or {}, blocked)
             answer(blocked)
@@ -635,6 +961,7 @@ class Genie:
 
         timeout = max(1.0, min(30.0, deadline - time.monotonic()))
         is_error, data = await asyncio.wait_for(tools.call(call.name, arguments), timeout)
+        usage.saw(data)
         summary = shaping.summary(call.name, data, is_error)
         await db(store.save_tool_call, cid, turn, call.name, arguments, summary)
         yield Event("tool_result", {
@@ -652,6 +979,14 @@ class Genie:
             usage.searches[same] = trace_id
         if call.name == "search_restaurants" and not is_error:
             usage.empty_searches = usage.empty_searches + 1 if found_nothing(data) else 0
+            names, heads = (await catalog()).mentioned(str(arguments.get("query") or ""))
+            asked = (names or heads)[:1]
+            if only_unsafe(data):
+                why = tuple(data["no_results_reason"].get("blocked_by") or [])
+                for name in asked or [str(arguments.get("query") or "that")]:
+                    usage.block(name, why, every=True)
+            price = arguments.get("max_price")
+            usage.too_dear = (asked[0], price) if only_too_dear(data) and asked and price else None
             if (message := not_available(data)) is not None:
                 usage.not_here = True
                 usage.stop_searching = NOT_HERE.format(message=message)
@@ -667,6 +1002,11 @@ class Genie:
                                     "data": shaping.for_tool(call.name, data)})  # fmt: skip
 
         if is_error:
+            if call.name == "add_to_cart" and data.get("code") in BLOCKED_CODES:
+                refused = await db(store.dish_facts, str(arguments.get("dish_id", "")))
+                if refused:
+                    why = facts.reasons_in(str(data.get("message")))
+                    usage.block(refused["name"], why, tried=not usage.added)
             if data.get("code") in STALE_PREVIEW:
                 await remember(None)
             return
@@ -674,10 +1014,14 @@ class Genie:
             adding.cart = data
             if call.name == "add_to_cart":
                 usage.cart_changed = True
+                usage.added = usage.added or arguments.get("quantity") != 0
+                usage.cart = data
                 if current_pending() is not None:
                     await remember(None)  # the cart changed: that preview no longer applies
             yield Event("cart", shaping.shrink(data))
         elif call.name == "preview_order":
+            usage.preview_shown = True
+            usage.cart = data.get("cart") or usage.cart
             yield await self._remember_preview(data, turn, remember)
         elif call.name == "place_order":
             await remember(None)

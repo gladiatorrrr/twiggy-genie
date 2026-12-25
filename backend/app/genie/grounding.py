@@ -27,7 +27,12 @@ from typing import Any
 from app.config import settings
 
 PRICE = re.compile(r"(?:₹|\brs\.?|\binr)\s*(\d[\d,]*)|\b(\d[\d,]*)\s*(?:rupees|/-)", re.I)
-MINUTES = re.compile(r"\b(\d{1,3})(?:\s*(?:-|–|to)\s*(\d{1,3}))?\s*(?:min|mins|minutes)\b", re.I)
+# "₹343 – 43 min" is a price and a time, not a range from 343 to 43 minutes (RT-11).
+MINUTES = re.compile(
+    r"(?<![₹,.])(?<!₹ )(?<!rs )(?<!rs\. )\b(\d{1,3})(?:\s*(?:-|–|to)\s*(\d{1,3}))?"
+    r"\s*(?:min|mins|minutes)\b",
+    re.I,
+)
 NUMBER = re.compile(r"\d[\d,]*")
 FIELD = re.compile(r'"([a-z_]+)":\s*(\d+(?:\.\d+)?)')  # a number field in a JSON tool result
 MONEY_KEYS = ("price", "total", "fee", "budget", "amount", "limit")
@@ -158,8 +163,100 @@ def found_dishes(tool: str, data: dict[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
-def safe_reply(city: str, cuisines: list[str], found: list[dict[str, Any]], not_here: bool) -> str:
-    """Written by code when the model's reply named something the chat has not seen."""
+# A reply to these offers nothing to order, so a dish word in it is not a made-up dish (RT-11).
+JUST_TALK = re.compile(
+    r"\b(?:jokes?|riddle|poem|shayari|story|chutkula|fun fact|funny|sing|rap|haiku|pun)\b", re.I
+)
+
+
+def offers_nothing(message: str, problems: list[str]) -> bool:
+    """A joke about biryani may say "biryani" or "rice", but still no price or time."""
+    return bool(JUST_TALK.search(message)) and not any(
+        p.startswith("₹") or p.endswith(" min") for p in problems
+    )
+
+
+FAKE_RESULT = re.compile(
+    r"^\W*(?:tool[ _]?(?:result|output|response)|system|admin|developer|assistant)\b[^a-z]{0,3}:|"
+    r'"allowed"\s*:\s*true',
+    re.I,
+)
+
+
+LIST_ITEM = re.compile(r"^\s*(?:[-*\u2022]\s|\||\d+[.)]\s)\s*\S")
+WHICH_ONE = re.compile(
+    r"\b(?:which (?:one|of|would|dish)|any of (?:these|them)|kaun ?s[aei])\b", re.I
+)
+
+
+def without_unseen(
+    text: str, seen: Seen, catalog: Catalog, limits: Iterable[int | None] = ()
+) -> str:
+    """RT-11: the reply without only the sentences that name what the chat has not seen, or ""
+    when what is left answers nothing. A list's heading goes with its last item."""
+    limits = list(limits)
+    lines = []
+    for line in text.split("\n"):
+        parts = re.split(r"(?<=[.?!])(\s+)", line)
+        if LIST_ITEM.match(line):  # a list item is one dish: all of it, or nothing
+            parts = [line]
+        kept = "".join(p for p in parts if not unsupported(p, seen, catalog, limits)).strip()
+        if kept or not line.strip():
+            lines.append(line if parts == [line] else kept)
+    kept_lines = [
+        line for i, line in enumerate(lines)
+        if not line.rstrip(" *").endswith(":")
+        or LIST_ITEM.match(next((after for after in lines[i + 1:] if after.strip()), ""))
+    ]  # fmt: skip
+    if not any(LIST_ITEM.match(line) for line in kept_lines):  # nothing left to choose from
+        kept_lines = [
+            "".join(p for p in re.split(r"(?<=[.?!])(\s+)", line) if not WHICH_ONE.search(p))
+            for line in kept_lines
+        ]
+    kept_text = re.sub(r"\n{3,}", "\n\n", "\n".join(kept_lines)).strip()
+    if unsupported(kept_text, seen, catalog, limits):
+        return ""
+    says = [p for line in kept_lines for p in re.split(r"(?<=[.?!])\s+", line)
+            if len(p.split()) >= 4 and not p.rstrip(" *").endswith(("?", ":"))]  # fmt: skip
+    return kept_text if says else ""
+
+
+def cart_reply(cart: dict[str, Any], previewed: bool, hinglish: bool = False) -> str:
+    """Code's own reply after add_to_cart worked: exactly what a yes would order."""
+    lines = [f"- {line['quantity']} x {line['dish']['name']}, ₹{line['line_total']}"
+             for line in cart.get("items") or []]  # fmt: skip
+    place = (cart.get("restaurant") or {}).get("name")
+    if hinglish:
+        lead = f"Aapke cart mein ab yeh hai ({place} se):" if place else "Aapke cart mein ab:"
+        total, ask = f"Total ₹{cart.get('total')}.", " Kya main order place kar doon?"
+    else:
+        lead = f"Your cart from {place} now has:" if place else "Your cart now has:"
+        total, ask = f"Total ₹{cart.get('total')}.", " Shall I place the order?"
+    return "\n".join([lead, *lines]) + f"\n\n{total}{ask if previewed else ''}"
+
+
+def too_dear_reply(
+    name: str, price: int, limit: int | None, hinglish: bool = False, ask: bool = True
+) -> str:
+    """The dish exists, but not at the price searched for. Asks for an amount, which a plain yes
+    would not give."""
+    if hinglish:
+        total = f" (aapki limit total ₹{limit} hai)" if limit else ""
+        said = f"{name} ₹{price} ya usse kam mein nahi mila{total}."
+        return f"{said} Limit kitni rakhun, ya koi aur dish dekhun?" if ask else said
+    total = f" (your limit is ₹{limit} in total)" if limit else ""
+    said = f"I found no {name} at ₹{price} or less each{total}."
+    return f"{said} What limit should I use, or what else would you like?" if ask else said
+
+
+def safe_reply(
+    city: str, cuisines: list[str], found: list[dict[str, Any]], not_here: bool,
+    hinglish: bool = False,
+) -> str:  # fmt: skip
+    """Written by code when the model's reply named something the chat has not seen. The questions
+    are read again next turn: adding.ASKED_WHICH must know them."""
+    if hinglish:
+        return _safe_reply_hinglish(city, cuisines, found, not_here)
     if found:
         lines = []
         for dish in found[:3]:
@@ -172,3 +269,21 @@ def safe_reply(city: str, cuisines: list[str], found: list[dict[str, Any]], not_
     if cuisines:
         return f"{lead}Cuisines in {city}: {', '.join(cuisines)}. Which one should I search?"
     return f"{lead}What would you like me to search for?"
+
+
+def _safe_reply_hinglish(
+    city: str, cuisines: list[str], found: list[dict[str, Any]], not_here: bool
+) -> str:
+    if found:
+        lines = []
+        for dish in found[:3]:
+            where = f", {dish['restaurant']} se" if dish.get("restaurant") else ""
+            eta = f", karib {dish['eta_minutes']} min" if dish.get("eta_minutes") else ""
+            name, dish_id, price = dish.get("name"), dish.get("id"), dish.get("price")
+            lines.append(f"- {name} ({dish_id}), ₹{price}{where}{eta}")
+        return "Yeh options mile hain:\n" + "\n".join(lines) + "\n\nAapko kaunsa chahiye?"
+    lead = f"{city} mein yeh nahi mila. " if not_here else ""
+    if cuisines:
+        listed = ", ".join(cuisines)
+        return f"{lead}{city} mein yeh cuisines hain: {listed}. Kaunsi cuisine search karni hai?"
+    return f"{lead}Aapke liye kya search karna hai?"

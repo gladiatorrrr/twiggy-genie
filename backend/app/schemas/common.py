@@ -48,6 +48,13 @@ class Notice(BaseModel):
     message: str
 
 
+class Untagged(BaseModel):
+    """Allergies that restaurants do not tag, and the dishes hidden because of their names."""
+
+    allergies: list[str]  # as the user typed them, cleaned
+    hidden_dishes: list[str]
+
+
 EXTRA_ALLERGENS_HELP = (
     "Allergies the user stated in this conversation that may not be in their profile, e.g. "
     '["milk"]. Only adds checks: the profile\'s allergies always apply too.'

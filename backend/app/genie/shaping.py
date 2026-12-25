@@ -15,7 +15,7 @@ from typing import Any
 KEEP = frozenset({
     "allowed", "blocked_reasons", "warnings", "alternatives", "confirmation_id", "total",
     "required_acknowledgements", "over_budget", "high_value", "code", "message", "details",
-    "no_results_reason", "hidden_unsafe_dishes", "open_now", "is_open", "accepting_orders",
+    "no_results_reason", "blocked_by", "hidden_unsafe_dishes", "open_now",
     "status", "can_cancel", "next_step", "line_total", "quantity", "price", "allergens",
     "veg_type", "id", "default_budget", "eta_minutes", "delivery_address", "expires_at",
 })  # fmt: skip
@@ -23,6 +23,8 @@ KEEP = frozenset({
 DROP = frozenset({
     "description", "lat", "lng", "distance_km", "open_hours", "price_band", "allergen_note",
     "placed_at", "estimated_delivery_at", "matching_dish_count", "city",
+    "is_open", "accepting_orders",  # open_now is the one Genie reads (RT-09)
+    "untagged",  # the warning already says it; code reads it before this
 })  # fmt: skip
 BLOCKED_DISH = ("id", "name", "allowed", "blocked_reasons")
 # A menu dish repeats its restaurant; allowed=true and [] are implied by being in "dishes"; the

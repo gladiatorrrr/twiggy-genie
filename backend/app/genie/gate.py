@@ -12,7 +12,7 @@ Everything else is blocked, and the model is told what to do instead. Nothing he
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from app.genie.consent import is_explicit_yes
+from app.genie.consent import is_explicit_yes, is_unclear
 
 HIGH_VALUE = "acknowledge_high_value"
 OVER_BUDGET = "acknowledge_over_budget"
@@ -80,6 +80,19 @@ def ack_question(pending: PendingPreview, high_value_limit: int, budget: int | N
         f"One more check before I order: the total is ₹{pending.total:,}, which is "
         f"{' and '.join(reasons)}. Do you want to place this order for ₹{pending.total:,}? "
         "Reply yes to confirm, or tell me what to change."
+    )
+
+
+def needs_clear_answer(pending: PendingPreview | None, turn: int, message: str) -> bool:
+    """True when a preview waits for its yes and the user laughed, or wrote only "ha" or an emoji.
+    Code asks once more, and the preview stays (RT-01)."""
+    return pending is not None and pending.shown_turn < turn and is_unclear(message)
+
+
+def clear_answer_question(pending: PendingPreview) -> str:
+    return (
+        f"Just to be sure: shall I place this order for ₹{pending.total:,}? Nothing is ordered "
+        'yet. Reply "yes" to place it, or tell me what to change.'
     )
 
 

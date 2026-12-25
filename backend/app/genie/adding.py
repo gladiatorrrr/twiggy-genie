@@ -100,13 +100,14 @@ EDITS = re.compile(
     r"change (?:it|that|this|the)\b.*\b(?:to|for|with))\b"
 )
 PICKS = re.compile(
-    r"\b(?:first|second|third|fourth|fifth|last|1st|2nd|3rd|4th|5th|pehl[aei]|dusr[aei]|"
+    r"\b(?:first|second|third|fourth|fifth|last|1st|2nd|3rd|4th|5th|pehl[aei]|doo?sr[aei]|dusr[aei]|"
+    r"tee?sr[aei]|"
     r"(?:number|option|no) \d|(?:this|that|the \w+|the \w+ \w+) one)\b|"
     r"^\s*(?:this|that|both|\d)\s*$"
 )
 # Genie's own questions, in its last reply.
 ASKED_WHICH = re.compile(
-    r"\bwhich\b(?!.*\b(?:cuisine|search|city)\b)|\bwould you like\b|"
+    r"\b(?:which|kaun ?s[aei]|kons[aei])\b(?!.*\b(?:cuisine|search|city)\b)|\bwould you like\b|"
     r"\b(?:shall|should) i (?:add|order)\b|\bwant me to (?:add|order)\b"
 )
 OFFERED = re.compile(r"\b(?:add|order|cart|usual)\b")
