@@ -1,0 +1,529 @@
+/* The home screen, the tabs, and the small movements shared by both. */
+
+/* ---------- Tabs: at the bottom on a phone, in the header from 1024px ---------- */
+:root {
+  --tabs: calc(66px + env(safe-area-inset-bottom));
+}
+.tabs {
+  position: fixed;
+  z-index: 1;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--tabs);
+  display: flex;
+  justify-content: space-around;
+  align-items: flex-start;
+  padding: 7px 8px 0;
+  background: var(--surface);
+  border-radius: 22px 22px 0 0;
+  box-shadow: 0 -6px 22px rgba(107, 36, 10, 0.13);
+}
+.tab {
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+  min-width: 70px;
+  padding: 6px 10px 5px;
+  border-radius: 16px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background var(--fast), color var(--fast);
+}
+.tab.active {
+  background: var(--brand-100);
+  color: var(--brand-700);
+}
+.topbar .tab:focus-visible {
+  box-shadow: var(--focus);
+}
+@media (min-width: 1024px) {
+  :root {
+    --tabs: 0px;
+  }
+  .tabs {
+    position: static;
+    height: auto;
+    padding: 0;
+    gap: 2px;
+    margin-left: auto;
+    background: none;
+    box-shadow: none;
+  }
+  .tab {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding: 8px 13px;
+    border-radius: 999px;
+    color: #fff;
+    font-size: 14px;
+  }
+  .tab svg {
+    display: none;
+  }
+  .tab:hover {
+    background: rgba(0, 0, 0, 0.22);
+  }
+  .tab.active {
+    background: #fff;
+    color: var(--brand-700);
+  }
+  .topbar .tab:focus-visible {
+    box-shadow: 0 0 0 3px #ffd45e;
+  }
+  .topbar .topbar-actions {
+    margin-left: 0;
+  }
+  .topbar {
+    padding-inline: max(20px, calc((100% - 1220px) / 2 + 20px));
+  }
+}
+
+/* ---------- Movement ---------- */
+.tap {
+  position: relative;
+  overflow: hidden;
+}
+.tap::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.65) 10%, transparent 60%) center / 300% 300%;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 500ms, background-size 500ms;
+}
+.tap:active::after {
+  opacity: 1;
+  background-size: 0% 0%;
+  transition: none;
+}
+.food-art {
+  width: 100%;
+  height: 100%;
+  max-width: 104px;
+  display: block;
+  filter: drop-shadow(0 5px 5px rgba(60, 20, 0, 0.16));
+  transition: transform var(--slow) var(--ease);
+}
+.tile-sm .food-art {
+  max-width: 46px;
+}
+.tile-md {
+  padding: 8px 0 2px;
+}
+@media (hover: hover) {
+  .dish-card:hover,
+  .mood:hover,
+  .nearby:hover {
+    transform: translateY(-4px);
+    box-shadow: 0 16px 32px rgba(107, 36, 10, 0.16);
+  }
+  .dish-card:hover .food-art,
+  .mood:hover .food-art,
+  .nearby:hover .food-art {
+    transform: scale(1.08) rotate(-3deg);
+  }
+  .mood:hover .steam,
+  .dish-card:hover .steam {
+    animation: steam 1.4s infinite ease-in-out;
+  }
+}
+@keyframes steam {
+  50% {
+    transform: translateY(-4px);
+    opacity: 0.45;
+  }
+}
+
+/* ---------- Home ---------- */
+.home {
+  overflow-y: auto;
+  min-height: 0;
+}
+.home-width {
+  width: 100%;
+  max-width: 1220px;
+  margin: 0 auto;
+  padding-inline: 14px;
+}
+.home-hero {
+  position: relative;
+  overflow: hidden;
+  padding: 10px 0 60px;
+  border-radius: 0 0 30px 30px;
+  background: var(--grad-header);
+  color: #fff;
+}
+/* Saffron glow and marigold dots: under the text column there is only the dark gradient. */
+.home-hero::before,
+.home-hero::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  pointer-events: none;
+}
+.home-hero::before {
+  width: 20%;
+  height: 100%;
+  background: radial-gradient(ellipse at 100% 100%, #ffc83d, #f2a900 32%, rgba(242, 169, 0, 0) 72%);
+}
+.home-hero::after {
+  width: 20%;
+  height: 100%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.5) 2px, transparent 2.6px) 0 0 / 20px 20px;
+  mask-image: linear-gradient(90deg, transparent, #000);
+}
+.home-hero .home-width {
+  position: relative;
+  z-index: 1;
+}
+.home-hero h1,
+.home-hero p {
+  text-wrap: balance;
+}
+.home-hero h1 {
+  max-width: 80%;
+  font-size: clamp(26px, 7.2vw, 42px);
+  font-weight: 800;
+  line-height: 1.1;
+}
+.home-hero p {
+  max-width: 80%;
+  margin-top: 4px;
+  font-size: 15px;
+}
+.home-content {
+  position: relative;
+  padding-bottom: 36px;
+}
+.home .composer {
+  max-width: none;
+  margin-top: -36px;
+  padding: 0;
+  background: none;
+}
+.home .composer textarea {
+  font-size: 16px;
+}
+.home .composer textarea:placeholder-shown {
+  white-space: nowrap;
+  overflow: hidden;
+}
+.try-asking {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px -14px 0;
+  padding: 2px 14px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.try-asking .label {
+  margin: 0;
+  flex: none;
+}
+.try-asking .chip {
+  flex: none;
+  min-height: 36px;
+}
+.home-section {
+  margin-top: 28px;
+}
+.home-section h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 25px;
+  font-weight: 750;
+}
+.spotlight-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  color: var(--ok);
+}
+.spotlight-note svg {
+  flex: none;
+  margin-top: 2px;
+}
+.home-section > .note {
+  margin-top: 10px;
+}
+.home-section .past-chats {
+  margin-top: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+}
+
+/* Banners */
+.banners {
+  margin-top: 16px;
+}
+.banner-track {
+  display: flex;
+  gap: 14px;
+  overflow-x: auto;
+  margin-inline: -14px;
+  padding-inline: 14px;
+  scroll-snap-type: x mandatory;
+  scroll-padding-inline: 14px;
+  scrollbar-width: none;
+}
+.banner {
+  position: relative;
+  flex: 0 0 min(90%, 640px);
+  min-height: 188px;
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  overflow: hidden;
+  scroll-snap-align: start;
+  border-radius: 26px;
+  color: #fff;
+}
+.banner h2 {
+  max-width: 68%;
+  font-size: 25px;
+  font-weight: 800;
+  line-height: 1.08;
+}
+.banner p {
+  max-width: 62%;
+  margin: 6px 0 14px;
+  font-size: 14px;
+}
+.button.banner-button {
+  margin-top: auto;
+  border-color: transparent;
+  border-radius: 999px;
+  color: var(--ink);
+  font-weight: 700;
+}
+.banner .banner-art,
+.banner .food-art {
+  position: absolute;
+  right: 2px;
+  bottom: -8px;
+  width: 36%;
+  max-width: 206px;
+  height: auto;
+}
+.banner .food-art {
+  right: 12px;
+  bottom: 10px;
+  width: 31%;
+}
+.banner-voice {
+  background: linear-gradient(120deg, #55102f, #8a1c4a 55%, #b8323f);
+}
+.banner-safe {
+  background: linear-gradient(120deg, #0d4029, #1f6b45 60%, #2f7a3c);
+}
+.banner-budget {
+  background: linear-gradient(120deg, #7a1710, #a8360a 60%, #c2410c);
+}
+.banner-late {
+  background: linear-gradient(120deg, #17153f, #352a7d 60%, #5b3f9e);
+}
+.banner-usual {
+  background: linear-gradient(120deg, #0c3f52, #115f73 60%, #147a7d);
+}
+.banner-dots {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin-top: 4px;
+}
+.banner-dot,
+.banner-play {
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  height: 28px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.banner-dot i {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #b79c86;
+  transition: width var(--slow) var(--ease), background var(--slow);
+}
+.banner-dot[aria-current="true"] i {
+  width: 26px;
+  background: var(--brand);
+}
+
+/* Cuisine tiles */
+.moods {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-top: 12px;
+}
+.mood {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 10px 4px;
+  border: 0;
+  border-radius: 22px;
+  font-family: var(--display);
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--ink);
+  cursor: pointer;
+  transition: transform var(--slow) var(--ease), box-shadow var(--slow) var(--ease);
+}
+.mood .food-art {
+  width: 76px;
+  height: 70px;
+}
+
+/* Spotlight */
+.spotlight {
+  display: flex;
+  gap: 14px;
+  margin: 8px -14px 0;
+  padding: 6px 14px 22px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 14px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.spotlight .dish-card {
+  flex: 0 0 204px;
+}
+
+/* Restaurants near you */
+.nearby-grid {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+.nearby {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 11px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--surface);
+  box-shadow: 0 5px 16px rgba(107, 36, 10, 0.07);
+  text-align: left;
+  cursor: pointer;
+  transition: transform var(--slow) var(--ease), box-shadow var(--slow) var(--ease);
+}
+.nearby-art {
+  display: grid;
+  place-items: center;
+  width: 84px;
+  height: 84px;
+  padding: 8px;
+  flex: none;
+  border-radius: 18px;
+}
+.nearby-closed .nearby-art {
+  filter: saturate(0.55);
+}
+.nearby-body {
+  display: grid;
+  justify-items: start;
+  gap: 3px;
+  min-width: 0;
+}
+.nearby-body strong {
+  font-family: var(--display);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.15;
+}
+.nearby-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+}
+.nearby-line .lucide-bike {
+  margin-left: 8px;
+}
+.show-all {
+  margin: 14px auto 0;
+  display: flex;
+}
+
+/* Loading */
+.home-loading {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+.skeleton-tile {
+  height: 110px;
+}
+.skeleton-dish {
+  height: 200px;
+}
+
+@media (min-width: 640px) {
+  .home-width {
+    padding-inline: 20px;
+  }
+  .home-hero h1,
+  .home-hero p {
+    max-width: 70%;
+  }
+  .banner-track {
+    margin-inline: 0;
+    padding-inline: 0;
+    scroll-padding-inline: 0;
+    border-radius: 26px;
+  }
+  .banner {
+    min-height: 200px;
+    padding: 26px 28px;
+  }
+  .banner h2 {
+    font-size: 31px;
+  }
+  .banner p {
+    font-size: 15px;
+  }
+  .moods,
+  .home-loading {
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 14px;
+  }
+  .home-loading {
+    grid-template-columns: repeat(5, 1fr);
+  }
+  .mood .food-art {
+    width: 98px;
+    height: 90px;
+  }
+  .nearby-grid {
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 16px;
+  }
+  .spotlight .dish-card {
+    flex-basis: 220px;
+  }
+}
+@media (max-width: 360px) {
+  .mood {
+    font-size: 14px;
+  }
+}

@@ -1,6 +1,6 @@
-import { Link, useParams } from "react-router";
-import { ArrowLeft } from "lucide-react";
+import { useParams } from "react-router";
 
+import { BackButton } from "../components/BackButton";
 import { OrderCard } from "../components/Cards";
 import { TopBar } from "../components/TopBar";
 
@@ -11,9 +11,7 @@ export function OrderPage() {
     <div className="app">
       <TopBar />
       <main className="page" aria-label="Order tracking page">
-        <Link to="/chat" className="button ghost small back">
-          <ArrowLeft size={16} aria-hidden="true" /> Back to chat
-        </Link>
+        <BackButton to="/orders" />
         <OrderCard
           key={orderId}
           showLink={false}

@@ -9,14 +9,14 @@ import { expect, test } from "@playwright/test";
  */
 test("a guest orders a dosa through Genie and sees it tracked @live", async ({ page }, testInfo) => {
   await page.goto("/login");
-  await expect(page.getByRole("heading", { name: "Try instantly" })).toBeVisible();
+  await page.getByRole("link", { name: /Continue as guest/ }).click();
 
   // A fresh guest account: veg, Bengaluru, budget ₹500, so tests never share a cart.
-  const tryForm = page.locator("form", { has: page.getByRole("heading", { name: "Try instantly" }) });
+  const tryForm = page.getByRole("form", { name: "Continue as guest" });
   await tryForm.getByText("Vegetarian").click();
   await tryForm.getByLabel("City").selectOption("Bengaluru");
   await tryForm.getByLabel("Budget (₹)").fill("500");
-  await tryForm.getByRole("button", { name: /Start chatting/ }).click();
+  await tryForm.getByRole("button", { name: /Start as guest/ }).click();
   await expect(page.getByRole("heading", { name: /What are you hungry for/ })).toBeVisible();
 
   const input = page.getByLabel("Message to Genie");

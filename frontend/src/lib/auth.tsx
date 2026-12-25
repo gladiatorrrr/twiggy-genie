@@ -23,10 +23,10 @@ function clearSession() {
   }
 }
 
-/** Where to go after signing in: the profile first if Genie lacks the basics, else the page asked for. */
+/** Where to go after signing in: the profile first if Genie lacks the basics, else the page asked for, or home. */
 export function nextPath(user: User, from?: string | null): string {
   if (profileIncomplete(user)) return "/profile?welcome";
-  return safeFrom(from) ?? "/chat";
+  return safeFrom(from) ?? "/home";
 }
 
 export function profileIncomplete(user: User): boolean {

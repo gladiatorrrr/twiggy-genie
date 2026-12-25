@@ -126,6 +126,8 @@ export function toResults(tool: string, data: unknown): ResultsView {
 export function friendlyReason(reason: string): string {
   const allergy = /\bcontains (.+), which the user is allergic to\.?$/i.exec(reason);
   if (allergy) return `Contains ${allergy[1]}`;
+  const byName = /\bmay contain (.+), judging by its name\b/i.exec(reason); // an allergy restaurants do not tag
+  if (byName) return `May contain ${byName[1]} (going by its name)`;
   const diet = /\bdoes not fit the user's (\w+) diet\.?$/i.exec(reason);
   if (diet) return `Not for your ${diet[1] === "nonveg" ? "non-veg" : diet[1]} diet`;
   return reason;
@@ -134,16 +136,20 @@ export function friendlyReason(reason: string): string {
 /** The message an "Add" button sends. Genie and its code still decide what happens. */
 export const addMessage = (dishId: string) => `add ${dishId}`;
 
-/** A cuisine's emoji and gradient for its placeholder tile: no photos. */
+/** The message a restaurant chip sends. Genie's code opens the menu itself, without the model. */
+export const menuMessage = (restaurant: RestaurantView) =>
+  `Show the menu of ${restaurant.name.replace(/[[\]]/g, "")} [${restaurant.id}]`;
+
+/** A cuisine's emoji, and the gradient behind its drawing (components/FoodArt.tsx). */
 const ART: [RegExp, string, string][] = [
-  [/biryani|mughlai|hyderabadi/i, "🍛", "linear-gradient(135deg,#ffe3c2,#f7b267)"],
-  [/south|dosa|udupi|kerala|chettinad/i, "🥞", "linear-gradient(135deg,#fff1c1,#f2c14e)"],
-  [/north|punjabi|tandoor|mughal/i, "🍲", "linear-gradient(135deg,#ffd9c7,#f08a5d)"],
-  [/chinese|asian|thai|momo|noodle/i, "🍜", "linear-gradient(135deg,#ffe0e0,#ef8a80)"],
-  [/seafood|fish|coastal/i, "🦐", "linear-gradient(135deg,#dff1f7,#7fbcd2)"],
-  [/dessert|sweet|bakery|cake|ice/i, "🍨", "linear-gradient(135deg,#ffe6f0,#f2a7c3)"],
-  [/street|chaat|snack|mumbai/i, "🥙", "linear-gradient(135deg,#fdf0c4,#e7b84a)"],
-  [/healthy|salad|bowl/i, "🥗", "linear-gradient(135deg,#e2f5dc,#8fcf7f)"],
+  [/biryani|mughlai|hyderabadi/i, "🍛", "linear-gradient(135deg,#ffe7b8,#ffb347)"],
+  [/south|dosa|udupi|kerala|chettinad/i, "🥞", "linear-gradient(135deg,#d9f5dd,#8fd6a0)"],
+  [/north|punjabi|tandoor|mughal/i, "🍲", "linear-gradient(135deg,#ffeebf,#ffbf4d)"],
+  [/chinese|asian|thai|momo|noodle/i, "🍜", "linear-gradient(135deg,#ffe0dc,#ff9d8f)"],
+  [/seafood|fish|coastal/i, "🦐", "linear-gradient(135deg,#d6f3fb,#7ccbe4)"],
+  [/dessert|sweet|bakery|cake|ice/i, "🍨", "linear-gradient(135deg,#ffe0ec,#ff9fc2)"],
+  [/street|chaat|snack|mumbai/i, "🥙", "linear-gradient(135deg,#e7e2ff,#b5a8f5)"],
+  [/healthy|salad|bowl/i, "🥗", "linear-gradient(135deg,#ecf8c9,#b5dc6a)"],
   [/cafe|coffee|beverage|juice/i, "☕", "linear-gradient(135deg,#f3e6da,#c69c72)"],
 ];
 export function cuisineArt(cuisine: string | null): { emoji: string; background: string } {

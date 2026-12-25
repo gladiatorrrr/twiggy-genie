@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { History, Sparkles } from "lucide-react";
+import { useLocation, useNavigate } from "react-router";
+import { History, MessageSquareText, Sparkles } from "lucide-react";
 
 import { CartPanel } from "../components/CartPanel";
 import { ConfirmCard, ErrorNote, OrderCard, PreviewCard } from "../components/Cards";
@@ -8,12 +9,11 @@ import { RichText } from "../components/RichText";
 import { ResultsBlock } from "../components/Results";
 import { ToolTrace } from "../components/ToolTrace";
 import { TopBar } from "../components/TopBar";
-import { api, type Order } from "../lib/api";
+import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import {
   cartCount,
   chatReducer,
-  describeRules,
   initialChat,
   pickedDishes,
   type Block,
@@ -21,41 +21,26 @@ import {
   type Turn,
   profileDiffers,
 } from "../lib/chat";
+import { abortDictation, loadVoiceLang, saveVoiceLang, type SpeechLang } from "../lib/dictation";
+import { usualFrom } from "../lib/format";
 import { sendToGenie } from "../lib/genie";
-import { loadReadAloud, saveReadAloud, speak, speechLang, speechSupported, spokenReply, stopSpeaking } from "../lib/speech";
+import { keepChat, loadChat, pastChats, removePast, saveChat, type PastChat } from "../lib/history";
 import { suggestionsFor } from "../lib/suggestions";
-
-const saved = (userId: string) => `twiggy-genie-chat:${userId}`;
-
-function restore(userId: string): ChatState {
-  try {
-    const state = JSON.parse(sessionStorage.getItem(saved(userId)) ?? "null") as ChatState | null;
-    if (!state) return initialChat;
-    // A turn that was streaming when the page closed cannot resume.
-    // initialChat first: a chat saved by an older version of the page lacks newer fields.
-    return { ...initialChat, ...state, busy: false, turns: state.turns.map((t) => ({ ...t, done: true })) };
-  } catch {
-    return initialChat;
-  }
-}
-
-/** "Your usual" chips: the restaurants of recent orders that were not cancelled. */
-function usualFrom(orders: Order[]): string[] {
-  const names = orders.filter((o) => o.status !== "CANCELLED").map((o) => o.restaurant_name);
-  return [...new Set(names)].slice(0, 2);
-}
 
 export function Chat() {
   const { user, setUser } = useAuth();
-  const [state, dispatch] = useReducer(chatReducer, user!.id, restore);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [state, dispatch] = useReducer(chatReducer, user!.id, loadChat);
   const [usual, setUsual] = useState<string[]>([]);
+  const [past, setPast] = useState(() => pastChats(user!.id));
   const [cartOpen, setCartOpen] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    sessionStorage.setItem(saved(user!.id), JSON.stringify(state));
+    saveChat(user!.id, state);
   }, [state, user]);
 
   // Genie saved chat allergies to the profile: show the new profile everywhere.
@@ -107,54 +92,73 @@ export function Chat() {
     };
   }, [state.turns]);
 
-  // Read replies aloud. Only a turn sent from this page is spoken, never a restored chat.
-  const [readAloud, setReadAloud] = useState(loadReadAloud);
-  const toSpeak = useRef<string | null>(null);
-  useEffect(() => {
-    const turn = state.turns[state.turns.length - 1];
-    if (!turn?.done || turn.id !== toSpeak.current) return;
-    toSpeak.current = null;
-    if (!readAloud) return;
-    const said = spokenReply(turn, state.activePreview);
-    const reply = turn.blocks.map((block) => (block.kind === "text" ? block.text : "")).join(" ");
-    if (said) speak(said, speechLang(reply));
-  }, [state.turns, state.activePreview, readAloud]);
+  const [voiceLang, setVoiceLang] = useState(loadVoiceLang);
 
-  // The browser goes on speaking after a reload or a page change unless it is told to stop.
+  // The browser goes on listening after a page change unless it is told to stop.
   useEffect(() => {
-    window.addEventListener("pagehide", stopSpeaking);
+    const quiet = () => {
+      abortDictation();
+    };
+    window.addEventListener("pagehide", quiet);
     return () => {
-      window.removeEventListener("pagehide", stopSpeaking);
-      stopSpeaking();
+      window.removeEventListener("pagehide", quiet);
+      quiet();
     };
   }, []);
 
-  const toggleReadAloud = () => {
-    if (readAloud) stopSpeaking();
-    saveReadAloud(!readAloud);
-    setReadAloud(!readAloud);
+  const chooseVoiceLang = (lang: SpeechLang) => {
+    saveVoiceLang(lang);
+    setVoiceLang(lang);
   };
 
   const send = useCallback(
     (text: string) => {
       if (state.busy) return;
-      stopSpeaking();
+      abortDictation(); // also for a card's button, which sends without the message box
       const controller = new AbortController();
       abortRef.current = controller;
       const turnId = crypto.randomUUID();
-      toSpeak.current = turnId;
       dispatch({ type: "send", text, turnId });
       void sendToGenie(state.conversationId, text, dispatch, controller.signal);
     },
     [state.busy, state.conversationId],
   );
 
+  // A message chosen on the home screen, sent once. The history entry is cleared first, so a reload
+  // or the browser's Back never sends it again. The timer lets React's development-only second mount
+  // cancel the first, which would otherwise be sent and then aborted.
+  const asked = (location.state as { ask?: unknown } | null)?.ask;
+  useEffect(() => {
+    if (typeof asked !== "string" || !asked) return;
+    const timer = setTimeout(() => {
+      navigate("/chat", { replace: true, state: null });
+      send(asked);
+    }, 0);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when a new message arrives
+  }, [asked]);
+
+  /** The logo: this chat moves to "Recent chats", which the home screen shows. */
+  const goHome = () => {
+    newChat();
+    saveChat(user!.id, initialChat); // now: this page closes before its own save runs
+  };
+
+  /** New chat: this chat moves to "Recent chats", and the start screen opens. */
   const newChat = () => {
+    keepChat(user!.id, state);
+    setPast(pastChats(user!.id));
     abortRef.current?.abort();
-    stopSpeaking();
+    abortDictation();
     dispatch({ type: "reset" });
     api.orders(10).then((orders) => setUsual(usualFrom(orders)), () => undefined);
     inputRef.current?.focus();
+  };
+
+  const openPast = (chat: PastChat) => {
+    removePast(user!.id, chat.id); // it is the open chat now, and is kept again when left
+    setPast(pastChats(user!.id));
+    dispatch({ type: "open", state: chat.state });
   };
 
   const focusInput = () => inputRef.current?.focus();
@@ -228,14 +232,16 @@ export function Chat() {
     }
   };
 
-  const rules = describeRules(state.chatRules);
   return (
     <div className="app">
       <TopBar
         cartCount={count}
         onCart={() => setCartOpen(true)}
         onNewChat={state.turns.length > 0 ? newChat : undefined}
-        chatRules={rules || undefined}
+        onHome={goHome}
+        chatRules={state.chatRules}
+        busy={state.busy}
+        onSend={send}
       />
 
       <div className="workspace">
@@ -280,6 +286,22 @@ export function Chat() {
                     ))}
                   </div>
                 </div>
+                {past.length > 0 && (
+                  <div className="suggestions">
+                    <span className="label">
+                      <MessageSquareText size={14} aria-hidden="true" /> Recent chats
+                    </span>
+                    <ul className="past-chats">
+                      {past.map((chat) => (
+                        <li key={chat.id}>
+                          <button type="button" className="past-chat" onClick={() => openPast(chat)}>
+                            {chat.title}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </section>
             ) : (
               state.turns.map((turn) => (
@@ -325,8 +347,8 @@ export function Chat() {
             ref={inputRef}
             busy={state.busy}
             onSend={send}
-            readAloud={readAloud}
-            onToggleReadAloud={speechSupported() ? toggleReadAloud : undefined}
+            voiceLang={voiceLang}
+            onVoiceLang={chooseVoiceLang}
           />
         </main>
 

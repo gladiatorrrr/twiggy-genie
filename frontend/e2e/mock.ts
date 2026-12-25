@@ -5,6 +5,7 @@
  */
 import type { Page, Route } from "@playwright/test";
 
+import homeFood from "./fixtures/home.json" with { type: "json" }; // this user's real search, with daytime opening
 import fixtures from "./fixtures/results.json" with { type: "json" };
 
 const TOKEN = "mock-token";
@@ -53,6 +54,19 @@ function turnFor(message: string, n: number): Ev[] {
     ...extra,
   ];
   const m = message.toLowerCase();
+  if (m.startsWith("show the menu of")) { // a restaurant chip: code answers, no model
+    return [start, ...tool(`${n}.1`, "get_menu", { restaurant_id: "R019" }, "Royal Co 19: 21 of 25 dishes allowed",
+      [["results", { id: `${n}.1`, tool: "get_menu", data: fixtures.menu }]]),
+      ["text", { delta: "Here is the menu of Royal Co 19. Which one would you like?" }], ["done", { ...meta(300), models: [] }]];
+  }
+  if (m === "i'm not allergic to dairy") {
+    return [start, ["chat_rules", { allergens: [], other_allergens: [], diet: null, max_total: null }],
+      ["text", { delta: "Done. This chat no longer has that rule." }], ["done", { ...meta(100), models: [] }]];
+  }
+  if (m.includes("allergic to diary")) {
+    return [start, ["chat_rules", { allergens: ["dairy"], other_allergens: [], diet: null, max_total: null }],
+      ["text", { delta: "Noted, no dairy. Any cuisine in mind?" }], ["done", meta(900)]];
+  }
   if (m.includes("you choose")) { // Genie adds the 9th of 9 dishes: not one of the first 8 cards
     return [start, ...tool(`${n}.1`, "search_restaurants", { query: "fried rice", limit: 4 }, "3 restaurants, 9 dishes",
       [["results", { id: `${n}.1`, tool: "search_restaurants", data: fixtures.search }]]),
@@ -111,6 +125,8 @@ function order(status: string) {
 export interface MockOptions {
   signedIn?: boolean;
   orderStatus?: string;
+  /** Give the user one past order. */
+  orders?: boolean;
   /** Answer GET /api/me with 401, as an expired token would. */
   expired?: boolean;
 }
@@ -124,7 +140,12 @@ export async function mockBackend(page: Page, options: MockOptions = {}) {
   const unauthorized = (route: Route) => json(route, { code: "UNAUTHORIZED", message: "Sign in again." }, 401);
 
   if (options.signedIn) {
-    await page.addInitScript((token) => localStorage.setItem("twiggy-genie-token", token), TOKEN);
+    // Once per tab, not on every load: a page opened after signing out must be signed out.
+    await page.addInitScript((token) => {
+      if (window.name === "signed-in") return;
+      window.name = "signed-in";
+      localStorage.setItem("twiggy-genie-token", token);
+    }, TOKEN);
   }
   await page.route(/\/api\//, async (route) => {
     const url = new URL(route.request().url());
@@ -133,8 +154,9 @@ export async function mockBackend(page: Page, options: MockOptions = {}) {
     if (path.startsWith("/api/auth/")) return json(route, { access_token: TOKEN, token_type: "bearer" }, 201);
     if (!authed(route) || options.expired) return unauthorized(route);
     if (path === "/api/me") return json(route, USER);
+    if (path === "/api/restaurants") return json(route, homeFood);
     if (path === "/api/cart") return json(route, turns >= 3 ? CART : { items: [], total: 0 });
-    if (path === "/api/orders" && method === "GET") return json(route, []);
+    if (path === "/api/orders" && method === "GET") return json(route, options.orders ? [order("DELIVERED")] : []);
     if (path.endsWith("/events")) {
       // Answer the first two (React's dev mode connects twice), then hold the reconnect open,
       // like a live stream between updates.

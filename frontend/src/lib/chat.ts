@@ -137,7 +137,8 @@ export type Action =
   | { type: "fail"; code: string; message: string; retryAfter?: number | null }
   | { type: "ended" }
   | { type: "cart"; cart: Cart }
-  | { type: "reset" };
+  | { type: "reset" }
+  | { type: "open"; state: ChatState };
 
 export const initialChat: ChatState = {
   conversationId: null,
@@ -240,7 +241,12 @@ function onEvent(state: ChatState, event: SSEEvent): ChatState {
     case "cart":
       return { ...state, cart: data as Cart };
     case "chat_rules":
-      return { ...state, chatRules: data as ChatRules };
+      return {
+        ...state,
+        chatRules: data as ChatRules,
+        // New rules: the server dropped the preview that was checked with the old ones.
+        ...(describeRules(data as ChatRules) !== describeRules(state.chatRules) ? { activePreview: null, activeConfirm: null } : {}),
+      };
     case "save_offer":
       return pushBlock(state, { kind: "save_offer", allergens: data.allergens ?? [] });
     case "profile_updated":
@@ -307,6 +313,16 @@ export function chatReducer(state: ChatState, action: Action): ChatState {
     case "reset":
       // The cart lives on the server, across chats. Chat rules belong to the chat that is ending.
       return { ...initialChat, cart: state.cart };
+    case "open": // a past chat, as it was left; the cart is today's, so its preview no longer counts
+      return {
+        ...initialChat,
+        ...action.state,
+        cart: state.cart,
+        busy: false,
+        activePreview: null,
+        activeConfirm: null,
+        turns: action.state.turns.map((turn) => ({ ...turn, done: true })),
+      };
   }
 }
 

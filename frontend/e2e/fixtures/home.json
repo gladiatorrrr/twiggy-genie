@@ -1,0 +1,862 @@
+{
+ "city": "Bengaluru",
+ "total_restaurants": 18,
+ "restaurants": [
+  {
+   "id": "R001",
+   "name": "Chaat Hub 1",
+   "cuisine": "South Indian",
+   "rating": 4.7,
+   "distance_km": 8.7,
+   "open_hours": "10:00-23:00",
+   "open_now": true,
+   "matching_dish_count": 25,
+   "dishes": [
+    {
+     "id": "D0011",
+     "name": "Idli Sambar (Combo)",
+     "veg_type": "veg",
+     "spice_level": 2,
+     "allergens": [],
+     "price": 343,
+     "rating": 4.9,
+     "eta_minutes": 53
+    },
+    {
+     "id": "D0007",
+     "name": "Medu Vada",
+     "veg_type": "veg",
+     "spice_level": 2,
+     "allergens": [],
+     "price": 286,
+     "rating": 4.8,
+     "eta_minutes": 48
+    },
+    {
+     "id": "D0014",
+     "name": "Chettinad Chicken (Special)",
+     "veg_type": "nonveg",
+     "spice_level": 5,
+     "allergens": [],
+     "price": 343,
+     "rating": 4.8,
+     "eta_minutes": 43
+    }
+   ]
+  },
+  {
+   "id": "R031",
+   "name": "Biryani Express 31",
+   "cuisine": "Desserts",
+   "rating": 4.7,
+   "distance_km": 7.7,
+   "open_hours": "10:00-23:00",
+   "open_now": true,
+   "matching_dish_count": 5,
+   "dishes": [
+    {
+     "id": "D0756",
+     "name": "Peanut Chikki (Special)",
+     "veg_type": "veg",
+     "spice_level": 0,
+     "allergens": [
+      "peanut"
+     ],
+     "price": 124,
+     "rating": 4.5,
+     "eta_minutes": 35
+    },
+    {
+     "id": "D0754",
+     "name": "Peanut Chikki",
+     "veg_type": "veg",
+     "spice_level": 0,
+     "allergens": [
+      "peanut"
+     ],
+     "price": 124,
+     "rating": 3.9,
+     "eta_minutes": 43
+    },
+    {
+     "id": "D0766",
+     "name": "Peanut Chikki (Combo)",
+     "veg_type": "veg",
+     "spice_level": 0,
+     "allergens": [
+      "peanut"
+     ],
+     "price": 124,
+     "rating": 3.9,
+     "eta_minutes": 37
+    }
+   ]
+  },
+  {
+   "id": "R073",
+   "name": "Tadka Cafe 73",
+   "cuisine": "North Indian",
+   "rating": 4.6,
+   "distance_km": 5.5,
+   "open_hours": "10:00-23:00",
+   "open_now": true,
+   "matching_dish_count": 9,
+   "dishes": [
+    {
+     "id": "D1802",
+     "name": "Rogan Josh",
+     "veg_type": "nonveg",
+     "spice_level": 3,
+     "allergens": [],
+     "price": 272,
+     "rating": 4.8,
+     "eta_minutes": 38
+    },
+    {
+     "id": "D1810",
+     "name": "Jeera Rice (Large)",
+     "veg_type": "veg",
+     "spice_level": 0,
+     "allergens": [],
+     "price": 341,
+     "rating": 4.6,
+     "eta_minutes": 28
+    },
+    {
+     "id": "D1811",
+     "name": "Jeera Rice (Large)",
+     "veg_type": "veg",
+     "spice_level": 0,
+     "allergens": [],
+     "price": 341,
+     "rating": 4.1,
+     "eta_minutes": 30
+    }
+   ]
+  },
+  {
+   "id": "R085",
+   "name": "Sweet Corner 85",
+   "cuisine": "South Indian",
+   "rating": 4.6,
+   "distance_km": 2.1,
+   "open_hours": "10:00-23:00",
+   "open_now": true,
+   "matching_dish_count": 25,
+   "dishes": [
+    {
+     "id": "D2106",
+     "name": "Medu Vada",
+     "veg_type": "veg",
+     "spice_level": 1,
+     "allergens": [],
+     "price": 341,
+     "rating": 4.9,
+     "eta_minutes": 22
+    },
+    {
+     "id": "D2118",
+     "name": "Masala Dosa (Large)",
+     "veg_type": "veg",
+     "spice_level": 2,
+     "allergens": [],
+     "price": 272,
+     "rating": 4.8,
+     "eta_minutes": 19
+    },
+    {
+     "id": "D2102",
+     "name": "Idli Sambar",
+     "veg_type": "veg",
+     "spice_level": 0,
+     "allergens": [],
+     "price": 409,
+     "rating": 4.7,
+     "eta_minutes": 19
+    }
+   ]
+  },
+  {
+   "id": "R019",
+   "name": "Royal Co 19",
+   "cuisine": "Chinese",
+   "rating": 4.4,
+   "distance_km": 8.4,
+   "open_hours": "10:00-23:00",
+   "open_now": true,
+   "matching_dish_count": 21,
+   "dishes": [
+    {
+     "id": "D0464",
+     "name": "Egg Fried Rice (Large)",
+     "veg_type": "egg",
+     "spice_level": 2,
+     "allergens": [
+      "egg",
+      "soy"
+     ],
+     "price": 286,
+     "rating": 4.8,
+     "eta_minutes": 42
+    },
+    {
+     "id": "D0473",
+     "name": "Kung Pao Chicken (Special)",
+     "veg_type": "nonveg",
+     "spice_level": 4,
+     "allergens": [
+      "peanut",
+      "soy"
+     ],
+     "price": 286,
+     "rating": 4.8,
+     "eta_minutes": 42
+    },
+    {
+     "id": "D0455",
+     "name": "Schezwan Fried Rice",
+     "veg_type": "veg",
+     "spice_level": 5,
+     "allergens": [
+      "soy"
+     ],
+     "price": 286,
+     "rating": 4.5,
+     "eta_minutes": 47
+    }
+   ]
+  },
+  {
+   "id": "R109",
+   "name": "Urban Junction 109",
+   "cuisine": "Street Food",
+   "rating": 4.4,
+   "distance_km": 4.1,
+   "open_hours": "10:00-23:00",
+   "open_now": true,
+   "matching_dish_count": 21,
+   "dishes": [
+    {
+     "id": "D2718",
+     "name": "Dabeli (Large)",
+     "veg_type": "veg",
+     "spice_level": 2,
+     "allergens": [
+      "gluten",
+      "peanut"
+     ],
+     "price": 92,
+     "rating": 4.9,
+     "eta_minutes": 23
+    },
+    {
+     "id": "D2705",
+     "name": "Chicken Kathi Roll",
+     "veg_type": "nonveg",
+     "spice_level": 3,
+     "allergens": [
+      "egg",
+      "gluten"
+     ],
+     "price": 115,
+     "rating": 4.7,
+     "eta_minutes": 28
+    },
+    {
+     "id": "D2709",
+     "name": "Chicken Kathi Roll (Regular)",
+     "veg_type": "nonveg",
+     "spice_level": 4,
+     "allergens": [
+      "egg",
+      "gluten"
+     ],
+     "price": 92,
+     "rating": 4.7,
+     "eta_minutes": 33
+    }
+   ]
+  },
+  {
+   "id": "R049",
+   "name": "Chaat House 49",
+   "cuisine": "North Indian",
+   "rating": 4.1,
+   "distance_km": 7.8,
+   "open_hours": "10:00-23:00",
+   "open_now": true,
+   "matching_dish_count": 11,
+   "dishes": [
+    {
+     "id": "D1203",
+     "name": "Chole Bhature",
+     "veg_type": "veg",
+     "spice_level": 3,
+     "allergens": [
+      "gluten"
+     ],
+     "price": 184,
+     "rating": 4.2,
+     "eta_minutes": 55
+    },
+    {
+     "id": "D1209",
+     "name": "Chole Bhature (Combo)",
+     "veg_type": "veg",
+     "spice_level": 3,
+     "allergens": [
+      "gluten"
+     ],
+     "price": 231,
+     "rating": 4.1,
+     "eta_minutes": 55
+    },
+    {
+     "id": "D1210",
+     "name": "Rogan Josh (Special)",
+     "veg_type": "nonveg",
+     "spice_level": 3,
+     "allergens": [],
+     "price": 184,
+     "rating": 3.8,
+     "eta_minutes": 40
+    }
+   ]
+  },
+  {
+   "id": "R055",
+   "name": "Desi Cafe 55",
+   "cuisine": "Desserts",
+   "rating": 4.0,
+   "distance_km": 10.0,
+   "open_hours": "10:00-23:00",
+   "open_now": true,
+   "matching_dish_count": 4,
+   "dishes": [
+    {
+     "id": "D1367",
+     "name": "Peanut Chikki (Regular)",
+     "veg_type": "veg",
+     "spice_level": 0,
+     "allergens": [
+      "peanut"
+     ],
+     "price": 100,
+     "rating": 4.9,
+     "eta_minutes": 57
+    },
+    {
+     "id": "D1363",
+     "name": "Peanut Chikki (Combo)",
+     "veg_type": "veg",
+     "spice_level": 0,
+     "allergens": [
+      "peanut"
+     ],
+     "price": 100,
+     "rating": 4.7,
+     "eta_minutes": 47
+    },
+    {
+     "id": "D1370",
+     "name": "Peanut Chikki (Large)",
+     "veg_type": "veg",
+     "spice_level": 1,
+     "allergens": [
+      "peanut"
+     ],
+     "price": 151,
+     "rating": 3.7,
+     "eta_minutes": 50
+    }
+   ]
+  },
+  {
+   "id": "R115",
+   "name": "Urban Point 115",
+   "cuisine": "Chinese",
+   "rating": 3.9,
+   "distance_km": 10.3,
+   "open_hours": "10:00-23:00",
+   "open_now": true,
+   "matching_dish_count": 21,
+   "dishes": [
+    {
+     "id": "D2874",
+     "name": "Veg Hakka Noodles (Combo)",
+     "veg_type": "veg",
+     "spice_level": 3,
+     "allergens": [
+      "gluten",
+      "soy"
+     ],
+     "price": 272,
+     "rating": 4.7,
+     "eta_minutes": 58
+    },
+    {
+     "id": "D2851",
+     "name": "Veg Manchurian",
+     "veg_type": "veg",
+     "spice_level": 3,
+     "allergens": [
+      "gluten",
+      "soy"
+     ],
+     "price": 409,
+     "rating": 4.6,
+     "eta_minutes": 51
+    },
+    {
+     "id": "D2854",
+     "name": "Egg Fried Rice",
+     "veg_type": "egg",
+     "spice_level": 1,
+     "allergens": [
+      "egg",
+      "soy"
+     ],
+     "price": 272,
+     "rating": 4.5,
+     "eta_minutes": 53
+    }
+   ]
+  },
+  {
+   "id": "R097",
+   "name": "Dosa Junction 97",
+   "cuisine": "North Indian",
+   "rating": 3.8,
+   "distance_km": 4.4,
+   "open_hours": "10:00-23:00",
+   "open_now": true,
+   "matching_dish_count": 7,
+   "dishes": [
+    {
+     "id": "D2401",
+     "name": "Chole Bhature",
+     "veg_type": "veg",
+     "spice_level": 3,
+     "allergens": [
+      "gluten"
+     ],
+     "price": 228,
+     "rating": 4.4,
+     "eta_minutes": 39
+    },
+    {
+     "id": "D2421",
+     "name": "Chole Bhature (Special)",
+     "veg_type": "veg",
+     "spice_level": 4,
+     "allergens": [
+      "gluten"
+     ],
+     "price": 286,
+     "rating": 4.1,
+     "eta_minutes": 24
+    },
+    {
+     "id": "D2408",
+     "name": "Chole Bhature",
+     "veg_type": "veg",
+     "spice_level": 2,
+     "allergens": [
+      "gluten"
+     ],
+     "price": 228,
+     "rating": 4.0,
+     "eta_minutes": 44
+    }
+   ]
+  },
+  {
+   "id": "R037",
+   "name": "Urban Co 37",
+   "cuisine": "Street Food",
+   "rating": 3.7,
+   "distance_km": 7.8,
+   "open_hours": "10:00-23:00",
+   "open_now": true,
+   "matching_dish_count": 20,
+   "dishes": [
+    {
+     "id": "D0921",
+     "name": "Chicken Kathi Roll (Combo)",
+     "veg_type": "nonveg",
+     "spice_level": 4,
+     "allergens": [
+      "egg",
+      "gluten"
+     ],
+     "price": 204,
+     "rating": 4.9,
+     "eta_minutes": 55
+    },
+    {
+     "id": "D0918",
+     "name": "Bhel Puri (Regular)",
+     "veg_type": "veg",
+     "spice_level": 1,
+     "allergens": [
+      "peanut"
+     ],
+     "price": 136,
+     "rating": 4.8,
+     "eta_minutes": 35
+    },
+    {
+     "id": "D0905",
+     "name": "Pani Puri",
+     "veg_type": "veg",
+     "spice_level": 2,
+     "allergens": [
+      "gluten"
+     ],
+     "price": 170,
+     "rating": 4.7,
+     "eta_minutes": 50
+    }
+   ]
+  },
+  {
+   "id": "R061",
+   "name": "Royal Darbar 61",
+   "cuisine": "Street Food",
+   "rating": 3.7,
+   "distance_km": 6.6,
+   "open_hours": "10:00-23:00",
+   "open_now": true,
+   "matching_dish_count": 21,
+   "dishes": [
+    {
+     "id": "D1520",
+     "name": "Pani Puri (Regular)",
+     "veg_type": "veg",
+     "spice_level": 3,
+     "allergens": [
+      "gluten"
+     ],
+     "price": 143,
+     "rating": 4.7,
+     "eta_minutes": 41
+    },
+    {
+     "id": "D1501",
+     "name": "Chicken Kathi Roll",
+     "veg_type": "nonveg",
+     "spice_level": 4,
+     "allergens": [
+      "egg",
+      "gluten"
+     ],
+     "price": 143,
+     "rating": 4.5,
+     "eta_minutes": 39
+    },
+    {
+     "id": "D1510",
+     "name": "Chicken Kathi Roll (Combo)",
+     "veg_type": "nonveg",
+     "spice_level": 4,
+     "allergens": [
+      "egg",
+      "gluten"
+     ],
+     "price": 143,
+     "rating": 4.4,
+     "eta_minutes": 51
+    }
+   ]
+  },
+  {
+   "id": "R079",
+   "name": "Spice Kitchen 79",
+   "cuisine": "Desserts",
+   "rating": 3.7,
+   "distance_km": 8.6,
+   "open_hours": "10:00-23:00",
+   "open_now": true,
+   "matching_dish_count": 5,
+   "dishes": [
+    {
+     "id": "D1974",
+     "name": "Peanut Chikki (Regular)",
+     "veg_type": "veg",
+     "spice_level": 0,
+     "allergens": [
+      "peanut"
+     ],
+     "price": 148,
+     "rating": 4.3,
+     "eta_minutes": 45
+    },
+    {
+     "id": "D1957",
+     "name": "Peanut Chikki (Combo)",
+     "veg_type": "veg",
+     "spice_level": 0,
+     "allergens": [
+      "peanut"
+     ],
+     "price": 186,
+     "rating": 4.2,
+     "eta_minutes": 52
+    },
+    {
+     "id": "D1969",
+     "name": "Peanut Chikki (Large)",
+     "veg_type": "veg",
+     "spice_level": 0,
+     "allergens": [
+      "peanut"
+     ],
+     "price": 223,
+     "rating": 3.5,
+     "eta_minutes": 39
+    }
+   ]
+  },
+  {
+   "id": "R007",
+   "name": "Dosa Junction 7",
+   "cuisine": "Desserts",
+   "rating": 3.6,
+   "distance_km": 4.4,
+   "open_hours": "10:00-23:00",
+   "open_now": true,
+   "matching_dish_count": 4,
+   "dishes": [
+    {
+     "id": "D0167",
+     "name": "Peanut Chikki (Large)",
+     "veg_type": "veg",
+     "spice_level": 1,
+     "allergens": [
+      "peanut"
+     ],
+     "price": 148,
+     "rating": 4.3,
+     "eta_minutes": 44
+    },
+    {
+     "id": "D0156",
+     "name": "Peanut Chikki (Regular)",
+     "veg_type": "veg",
+     "spice_level": 0,
+     "allergens": [
+      "peanut"
+     ],
+     "price": 223,
+     "rating": 4.2,
+     "eta_minutes": 39
+    },
+    {
+     "id": "D0168",
+     "name": "Peanut Chikki (Combo)",
+     "veg_type": "veg",
+     "spice_level": 0,
+     "allergens": [
+      "peanut"
+     ],
+     "price": 223,
+     "rating": 4.0,
+     "eta_minutes": 32
+    }
+   ]
+  },
+  {
+   "id": "R025",
+   "name": "Dosa Co 25",
+   "cuisine": "North Indian",
+   "rating": 3.6,
+   "distance_km": 3.9,
+   "open_hours": "10:00-23:00",
+   "open_now": true,
+   "matching_dish_count": 10,
+   "dishes": [
+    {
+     "id": "D0606",
+     "name": "Jeera Rice",
+     "veg_type": "veg",
+     "spice_level": 0,
+     "allergens": [],
+     "price": 272,
+     "rating": 4.7,
+     "eta_minutes": 28
+    },
+    {
+     "id": "D0614",
+     "name": "Jeera Rice (Combo)",
+     "veg_type": "veg",
+     "spice_level": 0,
+     "allergens": [],
+     "price": 341,
+     "rating": 4.7,
+     "eta_minutes": 31
+    },
+    {
+     "id": "D0617",
+     "name": "Chole Bhature (Special)",
+     "veg_type": "veg",
+     "spice_level": 4,
+     "allergens": [
+      "gluten"
+     ],
+     "price": 272,
+     "rating": 4.7,
+     "eta_minutes": 38
+    }
+   ]
+  },
+  {
+   "id": "R067",
+   "name": "Dragon Hub 67",
+   "cuisine": "Chinese",
+   "rating": 3.6,
+   "distance_km": 7.7,
+   "open_hours": "10:00-23:00",
+   "open_now": true,
+   "matching_dish_count": 20,
+   "dishes": [
+    {
+     "id": "D1653",
+     "name": "Egg Fried Rice",
+     "veg_type": "egg",
+     "spice_level": 1,
+     "allergens": [
+      "egg",
+      "soy"
+     ],
+     "price": 409,
+     "rating": 4.9,
+     "eta_minutes": 50
+    },
+    {
+     "id": "D1657",
+     "name": "Veg Hakka Noodles (Regular)",
+     "veg_type": "veg",
+     "spice_level": 2,
+     "allergens": [
+      "gluten",
+      "soy"
+     ],
+     "price": 341,
+     "rating": 4.7,
+     "eta_minutes": 55
+    },
+    {
+     "id": "D1659",
+     "name": "Veg Hakka Noodles (Special)",
+     "veg_type": "veg",
+     "spice_level": 2,
+     "allergens": [
+      "gluten",
+      "soy"
+     ],
+     "price": 341,
+     "rating": 4.5,
+     "eta_minutes": 50
+    }
+   ]
+  },
+  {
+   "id": "R043",
+   "name": "Grill Co 43",
+   "cuisine": "North Indian",
+   "rating": 3.5,
+   "distance_km": 6.2,
+   "open_hours": "10:00-23:00",
+   "open_now": true,
+   "matching_dish_count": 10,
+   "dishes": [
+    {
+     "id": "D1060",
+     "name": "Chole Bhature (Combo)",
+     "veg_type": "veg",
+     "spice_level": 4,
+     "allergens": [
+      "gluten"
+     ],
+     "price": 343,
+     "rating": 4.9,
+     "eta_minutes": 50
+    },
+    {
+     "id": "D1066",
+     "name": "Chole Bhature (Combo)",
+     "veg_type": "veg",
+     "spice_level": 2,
+     "allergens": [
+      "gluten"
+     ],
+     "price": 286,
+     "rating": 4.9,
+     "eta_minutes": 35
+    },
+    {
+     "id": "D1051",
+     "name": "Jeera Rice",
+     "veg_type": "veg",
+     "spice_level": 0,
+     "allergens": [],
+     "price": 343,
+     "rating": 4.8,
+     "eta_minutes": 50
+    }
+   ]
+  },
+  {
+   "id": "R103",
+   "name": "Green Cafe 103",
+   "cuisine": "Desserts",
+   "rating": 3.4,
+   "distance_km": 6.7,
+   "open_hours": "10:00-23:00",
+   "open_now": true,
+   "matching_dish_count": 5,
+   "dishes": [
+    {
+     "id": "D2552",
+     "name": "Peanut Chikki",
+     "veg_type": "veg",
+     "spice_level": 0,
+     "allergens": [
+      "peanut"
+     ],
+     "price": 186,
+     "rating": 4.6,
+     "eta_minutes": 39
+    },
+    {
+     "id": "D2570",
+     "name": "Peanut Chikki (Combo)",
+     "veg_type": "veg",
+     "spice_level": 0,
+     "allergens": [
+      "peanut"
+     ],
+     "price": 186,
+     "rating": 4.2,
+     "eta_minutes": 51
+    },
+    {
+     "id": "D2557",
+     "name": "Peanut Chikki (Combo)",
+     "veg_type": "veg",
+     "spice_level": 0,
+     "allergens": [
+      "peanut"
+     ],
+     "price": 223,
+     "rating": 3.5,
+     "eta_minutes": 33
+    }
+   ]
+  }
+ ],
+ "hidden_unsafe_dishes": 206,
+ "no_results_reason": null,
+ "allergen_note": "Allergens come from restaurant tags and may be incomplete. Tell users with allergies to check with the restaurant.",
+ "warnings": []
+}

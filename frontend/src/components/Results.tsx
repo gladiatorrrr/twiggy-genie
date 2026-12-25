@@ -2,7 +2,7 @@ import { Ban, Clock, Plus, ShieldCheck, Sparkles, Store } from "lucide-react";
 import { useId, useState } from "react";
 
 import { rupees } from "../lib/format";
-import { addMessage, ALLERGEN_NOTE, type BlockedView, type DishView, type RestaurantView, type ResultsView } from "../lib/results";
+import { addMessage, ALLERGEN_NOTE, menuMessage, type BlockedView, type DishView, type RestaurantView, type ResultsView } from "../lib/results";
 import { AllergenTags, CuisineTile, FoodLegend, FoodMark, Rating, Spice } from "./Food";
 
 interface DishCardProps {
@@ -11,13 +11,15 @@ interface DishCardProps {
   onSend: (text: string) => void;
   /** Genie added or previewed this dish in the same turn. */
   picked?: boolean;
+  /** The home screen: this kitchen is outside its hours. */
+  closed?: boolean;
 }
 
 /** A dish Genie found. "Add" only sends a chat message; Genie and Twiggy's checks still decide. */
-export function DishCard({ dish, busy, onSend, picked = false }: DishCardProps) {
+export function DishCard({ dish, busy, onSend, picked = false, closed = false }: DishCardProps) {
   return (
     <article className="dish-card" aria-label={dish.name}>
-      <CuisineTile cuisine={dish.cuisine} />
+      <CuisineTile cuisine={dish.cuisine} name={dish.name} />
       <div className="dish-body">
         {picked && (
           <span className="pill pill-pick">
@@ -39,11 +41,12 @@ export function DishCard({ dish, busy, onSend, picked = false }: DishCardProps) 
           )}
         </div>
         <AllergenTags allergens={dish.allergens} />
+        {closed && <span className="pill pill-closed">Closed now</span>}
         <div className="dish-foot">
           <strong className="price">{rupees(dish.price)}</strong>
           <button
             type="button"
-            className="button add"
+            className="button add tap"
             disabled={busy}
             aria-label={`Add ${dish.name}`}
             onClick={() => onSend(addMessage(dish.id))}
@@ -114,12 +117,19 @@ export function ResultsBlock({ results, busy, onSend, picks = [] }: ResultsBlock
   return (
     <section className="results" aria-label={menu ? "Menu" : "Search results"}>
       {menu && restaurants[0] && <RestaurantCard restaurant={restaurants[0]} />}
-      {!menu && restaurants.length > 1 && (
-        <div className="restaurant-strip" aria-label="Restaurants">
+      {!menu && restaurants.length > 0 && (
+        <div className="restaurant-strip" role="group" aria-label="Restaurants">
           {restaurants.map((r) => (
-            <span key={r.id} className="restaurant-chip">
+            <button
+              key={r.id}
+              type="button"
+              className="restaurant-chip"
+              disabled={busy}
+              aria-label={`Open the menu of ${r.name}`}
+              onClick={() => onSend(menuMessage(r))}
+            >
               <Store size={13} aria-hidden="true" /> {r.name} <Rating value={r.rating} />
-            </span>
+            </button>
           ))}
         </div>
       )}

@@ -68,6 +68,9 @@ describe("toResults", () => {
 });
 
 it("rewrites the backend's reasons for people, and keeps unknown wording", () => {
+  expect(
+    friendlyReason("may contain potato, judging by its name; the user is allergic to it and restaurants do not tag it"),
+  ).toBe("May contain potato (going by its name)");
   expect(friendlyReason("Kung Pao contains peanut, soy, which the user is allergic to")).toBe("Contains peanut, soy");
   expect(friendlyReason("Mutton Biryani does not fit the user's veg diet")).toBe("Not for your veg diet");
   expect(friendlyReason("Something else")).toBe("Something else");

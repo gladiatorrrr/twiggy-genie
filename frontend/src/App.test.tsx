@@ -62,10 +62,10 @@ const where = () => screen.getByTestId("where").textContent;
 
 describe("route guard", () => {
   it("sends a signed-out visitor from / and from protected pages to /login", async () => {
-    for (const path of ["/", "/chat", "/profile", "/orders/abc"]) {
+    for (const path of ["/", "/chat", "/profile", "/orders", "/orders/abc", "/anything"]) {
       const { unmount } = renderAt(path);
       await waitFor(() => expect(where()).toBe("/login"));
-      expect(screen.getByRole("heading", { name: "Try instantly" })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Log in" })).toBeInTheDocument();
       unmount();
     }
   });
@@ -88,18 +88,18 @@ describe("route guard", () => {
     await waitFor(() => expect(where()).toBe("/orders/abc"));
   });
 
-  it("goes to the chat after signing in, or to the profile first if it lacks city or diet", async () => {
+  it("goes home after signing in, or to the profile first if it lacks city or diet", async () => {
     renderAt("/login");
     await userEvent.click(screen.getByRole("button", { name: /Ananya/ }));
-    await waitFor(() => expect(where()).toBe("/chat"));
+    await waitFor(() => expect(where()).toBe("/home"));
     expect(nextPath({ ...USER, city: "" } as never)).toBe("/profile?welcome");
     expect(nextPath(USER as never, "/orders/x")).toBe("/orders/x");
   });
 
-  it("sends a signed-in user who opens /login to the chat", async () => {
+  it("sends a signed-in user who opens /login home", async () => {
     localStorage.setItem(TOKEN_KEY, "saved");
     renderAt("/login");
-    await waitFor(() => expect(where()).toBe("/chat"));
+    await waitFor(() => expect(where()).toBe("/home"));
   });
 
   it("on a 401 clears the token and the saved chat, says so, and goes to /login", async () => {

@@ -5,8 +5,10 @@ import { Logo } from "./components/Logo";
 import { AuthProvider, nextPath, useAuth } from "./lib/auth";
 import { ToastProvider } from "./lib/toast";
 import { Chat } from "./pages/Chat";
+import { Home } from "./pages/Home";
 import { Login } from "./pages/Login";
 import { OrderPage } from "./pages/OrderPage";
+import { Orders } from "./pages/Orders";
 import { Profile } from "./pages/Profile";
 import { Signup } from "./pages/Signup";
 
@@ -33,7 +35,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   return children;
 }
 
-/** Login and signup: a signed-in user goes to the chat (or the profile, if it lacks the basics). */
+/** Login and signup: a signed-in user goes home (or the profile, if it lacks the basics). */
 export function SignedOut({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
   const location = useLocation();
@@ -42,7 +44,7 @@ export function SignedOut({ children }: { children: ReactNode }) {
   return user ? <Navigate to={nextPath(user, from)} replace /> : children;
 }
 
-function Home() {
+function Start() {
   const { user, loading } = useAuth();
   if (loading) return <Splash />;
   return <Navigate to={user ? nextPath(user) : "/login"} replace />;
@@ -51,13 +53,15 @@ function Home() {
 export function AppRoutes() {
   return (
     <Routes>
-      <Route path="/" element={<Home />} />
+      <Route path="/" element={<Start />} />
       <Route path="/login" element={<SignedOut><Login /></SignedOut>} />
       <Route path="/signup" element={<SignedOut><Signup /></SignedOut>} />
+      <Route path="/home" element={<RequireAuth><Home /></RequireAuth>} />
       <Route path="/chat" element={<RequireAuth><Chat /></RequireAuth>} />
       <Route path="/profile" element={<RequireAuth><Profile /></RequireAuth>} />
+      <Route path="/orders" element={<RequireAuth><Orders /></RequireAuth>} />
       <Route path="/orders/:orderId" element={<RequireAuth><OrderPage /></RequireAuth>} />
-      <Route path="*" element={<Home />} />
+      <Route path="*" element={<Start />} />
     </Routes>
   );
 }

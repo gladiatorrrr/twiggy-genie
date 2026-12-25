@@ -2,6 +2,7 @@ import { Flame, Star } from "lucide-react";
 
 import { ALLERGEN_LABELS } from "../lib/api";
 import { cuisineArt, vegType, type VegType } from "../lib/results";
+import { FoodArt } from "./FoodArt";
 
 const MARK_LABELS: Record<VegType, string> = { veg: "Veg", egg: "Contains egg", nonveg: "Non-veg" };
 
@@ -72,11 +73,11 @@ export function AllergenTags({ allergens }: { allergens: string[] }) {
   );
 }
 
-export function CuisineTile({ cuisine, size = "md" }: { cuisine: string | null; size?: "sm" | "md" }) {
-  const art = cuisineArt(cuisine);
+/** A dish's drawing on its cuisine's colour. */
+export function CuisineTile({ cuisine, name = null, size = "md" }: { cuisine: string | null; name?: string | null; size?: "sm" | "md" }) {
   return (
-    <span className={`cuisine-tile tile-${size}`} style={{ background: art.background }} aria-hidden="true">
-      {art.emoji}
+    <span className={`cuisine-tile tile-${size}`} style={{ background: cuisineArt(cuisine).background }} aria-hidden="true">
+      <FoodArt name={name} cuisine={cuisine} />
     </span>
   );
 }

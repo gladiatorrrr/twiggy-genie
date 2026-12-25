@@ -1,12 +1,12 @@
 import { useState, type FormEvent } from "react";
-import { Link } from "react-router";
-import { ArrowRight, Bike, ShieldCheck, Sparkles, UserRound, Zap } from "lucide-react";
+import { Link, useLocation } from "react-router";
+import { ArrowRight, Bike, MessageCircle, ShieldCheck, UserRound } from "lucide-react";
 
 import { FoodMark } from "../components/Food";
 import { Logo } from "../components/Logo";
-import { AllergenPicker, allergenList, CitySelect, DietPicker } from "../components/ProfileFields";
-import { api, ApiError, type Diet } from "../lib/api";
+import { api, ApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { Guest } from "./Guest";
 
 /** The README's "Test logins". Demo-only passwords; anyone may use these accounts. */
 export const DEMO_ACCOUNTS = [
@@ -16,19 +16,19 @@ export const DEMO_ACCOUNTS = [
 ];
 export const DEMO_PASSWORD = "genie-demo-2026";
 
-const HERO_PROMPTS = ["Paneer biryani under ₹350, no nuts", "A Jain thali that arrives in 30 min", "Spicy Chettinad for two"];
-
 const message = (error: unknown) => (error instanceof ApiError ? error.message : "Something went wrong. Try again.");
 
+/** Only ways to sign in: no chat and no food suggestions before the user has an account. */
 export function Login() {
+  const { search } = useLocation();
+  return new URLSearchParams(search).has("guest") ? <Guest /> : <Start />;
+}
+
+function Start() {
   const { signIn } = useAuth();
+  const location = useLocation();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [diet, setDiet] = useState<Diet>("veg");
-  const [known, setKnown] = useState<string[]>([]);
-  const [other, setOther] = useState("");
-  const [city, setCity] = useState("Bengaluru");
-  const [budget, setBudget] = useState("500");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<{ where: string; text: string } | null>(null);
 
@@ -44,14 +44,6 @@ export function Login() {
     }
   };
 
-  const tryInstantly = (event: FormEvent) => {
-    event.preventDefault();
-    const amount = Number(budget);
-    void run("guest", () =>
-      api.guest({ diet, allergens: allergenList(known, other), city, budget: amount > 0 ? Math.round(amount) : 500 }),
-    );
-  };
-
   const logIn = (event: FormEvent) => {
     event.preventDefault();
     void run("login", () => api.login(email, password));
@@ -61,66 +53,67 @@ export function Login() {
     <div className="landing">
       <section className="hero" aria-labelledby="hero-title">
         <Logo />
-        <h1 id="hero-title">
-          Tell Genie what you're craving.
-          <span> It finds it, checks it, and orders only when you say yes.</span>
-        </h1>
+        <h1 id="hero-title">Order food by chatting</h1>
+        <p className="hero-text">
+          Genie finds dishes that fit your diet, allergies and budget, and orders only when you say yes.
+        </p>
         <ul className="hero-points">
           <li>
-            <ShieldCheck size={18} aria-hidden="true" /> Your diet and allergies are checked by code on every dish
+            <ShieldCheck size={18} aria-hidden="true" /> Diet and allergies checked on every dish
           </li>
           <li>
-            <Sparkles size={18} aria-hidden="true" /> Just chat: "something spicy under ₹300"
+            <MessageCircle size={18} aria-hidden="true" /> Type or talk, in English or Hinglish
           </li>
           <li>
             <Bike size={18} aria-hidden="true" /> Live tracking from kitchen to door
           </li>
         </ul>
-        <div className="hero-prompts" aria-label="Things you can ask">
-          {HERO_PROMPTS.map((prompt) => (
-            <span key={prompt} className="hero-bubble">
-              {prompt}
-            </span>
-          ))}
-        </div>
       </section>
 
-      <section className="auth-side">
-        <form className="panel try-panel" onSubmit={tryInstantly} aria-labelledby="try-title">
-          <div className="panel-title">
-            <span className="panel-icon" aria-hidden="true">
-              <Zap size={18} />
-            </span>
-            <div>
-              <h2 id="try-title">Try instantly</h2>
-              <p className="muted small">No sign-up. You get a fresh account of your own with this profile.</p>
-            </div>
-          </div>
-          <DietPicker value={diet} onChange={setDiet} />
-          <AllergenPicker known={known} other={other} onChange={(k, o) => (setKnown(k), setOther(o))} />
-          <div className="row">
-            <CitySelect value={city} onChange={setCity} />
-            <label className="field">
-              <span className="label">Budget (₹)</span>
-              <input
-                className="input"
-                type="number"
-                inputMode="numeric"
-                min={50}
-                step={50}
-                value={budget}
-                onChange={(event) => setBudget(event.target.value)}
-              />
-            </label>
-          </div>
-          {error?.where === "guest" && <p className="note note-error">{error.text}</p>}
+      <section className="auth-side" aria-label="Sign in">
+        <form className="panel login-panel" onSubmit={logIn} aria-labelledby="login-title">
+          <h2 id="login-title">Log in</h2>
+          <label className="field">
+            <span className="label">Email</span>
+            <input className="input" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+          </label>
+          <label className="field">
+            <span className="label">Password</span>
+            <input
+              className="input"
+              type="password"
+              autoComplete="current-password"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </label>
+          {error?.where === "login" && (
+            <p className="note note-error" role="alert">
+              {error.text}
+            </p>
+          )}
           <button type="submit" className="button primary wide big" disabled={busy !== null}>
-            {busy === "guest" ? "Setting up…" : "Start chatting"} <ArrowRight size={18} aria-hidden="true" />
+            {busy === "login" ? "Logging in…" : "Log in"}
           </button>
+          <p className="or muted small">New to Twiggy?</p>
+          <Link to="/signup" className="button wide big">
+            Sign up
+          </Link>
         </form>
 
+        {/* The state keeps the page the user first asked for. */}
+        <Link to="/login?guest" state={location.state} className="panel guest-link">
+          <UserRound size={18} aria-hidden="true" />
+          <span>
+            <strong>Continue as guest</strong>
+            <small>Creates a private guest account with this profile</small>
+          </span>
+          <ArrowRight size={18} aria-hidden="true" />
+        </Link>
+
         <div className="panel">
-          <h2 className="small-title">Demo accounts</h2>
+          <h2 className="small-title">Demo accounts (for reviewers)</h2>
           <p className="muted small">Shared by everyone trying the app, so the cart may not be empty.</p>
           <div className="demo-list">
             {DEMO_ACCOUNTS.map((demo) => (
@@ -144,37 +137,11 @@ export function Login() {
               </button>
             ))}
           </div>
-          {error?.where.startsWith("demo:") && <p className="note note-error">{error.text}</p>}
-
-          <details className="login-details">
-            <summary>
-              <UserRound size={16} aria-hidden="true" /> Log in with email
-            </summary>
-            <form onSubmit={logIn} className="stack">
-              <label className="field">
-                <span className="label">Email</span>
-                <input className="input" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
-              </label>
-              <label className="field">
-                <span className="label">Password</span>
-                <input
-                  className="input"
-                  type="password"
-                  autoComplete="current-password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
-              </label>
-              {error?.where === "login" && <p className="note note-error">{error.text}</p>}
-              <button type="submit" className="button primary wide" disabled={busy !== null}>
-                {busy === "login" ? "Logging in…" : "Log in"}
-              </button>
-            </form>
-          </details>
-          <p className="muted small">
-            New here? <Link to="/signup">Create an account</Link>
-          </p>
+          {error?.where.startsWith("demo:") && (
+            <p className="note note-error" role="alert">
+              {error.text}
+            </p>
+          )}
         </div>
       </section>
     </div>

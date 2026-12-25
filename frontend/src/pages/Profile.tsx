@@ -1,7 +1,7 @@
-import { useState, type FormEvent } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
-import { ArrowLeft } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 
+import { BackButton } from "../components/BackButton";
 import { TopBar } from "../components/TopBar";
 import { AllergenPicker, allergenList, CitySelect, DietPicker } from "../components/ProfileFields";
 import { api, ApiError, type Diet } from "../lib/api";
@@ -12,6 +12,14 @@ export function Profile() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const welcome = params.has("welcome");
+  // The header's location chip opens #address: start there.
+  const location = useLocation();
+  const addressRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (location.hash !== "#address") return;
+    addressRef.current?.focus();
+    addressRef.current?.scrollIntoView({ block: "center" });
+  }, [location]);
   const [name, setName] = useState(user!.name);
   const [diet, setDiet] = useState<Diet>(user!.diet);
   const [known, setKnown] = useState<string[]>(user!.allergens);
@@ -43,7 +51,7 @@ export function Profile() {
       setUser(updated);
       setAddress(updated.address_line);
       setState({ busy: false, error: null, saved: true });
-      if (welcome) navigate("/chat", { replace: true });
+      if (welcome) navigate("/home", { replace: true });
     } catch (failure) {
       setState({ busy: false, error: failure instanceof ApiError ? failure.message : "Could not save.", saved: false });
     }
@@ -53,9 +61,7 @@ export function Profile() {
     <div className="app">
       <TopBar />
       <main className="page narrow-page" aria-label="Your profile">
-        <Link to="/chat" className="button ghost small back">
-          <ArrowLeft size={16} aria-hidden="true" /> Back to chat
-        </Link>
+        <BackButton to="/chat" />
       <form className="panel" onSubmit={submit}>
         <h1>{welcome ? "Tell Genie about you" : "Your profile"}</h1>
         <p className="muted">Genie uses this on every order: it never shows dishes that break your diet or allergies.</p>
@@ -83,7 +89,7 @@ export function Profile() {
         </div>
         <label className="field">
           <span className="label">Delivery address</span>
-          <input className="input" maxLength={300} value={address} onChange={(e) => setAddress(e.target.value)} />
+          <input ref={addressRef} className="input" maxLength={300} value={address} onChange={(e) => setAddress(e.target.value)} />
           {city !== user!.city && <span className="hint">A new city starts from its city-centre address unless you type one.</span>}
         </label>
         {state.error && <p className="note note-error">{state.error}</p>}

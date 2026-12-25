@@ -1,4 +1,10 @@
-import type { OrderStatus } from "./api";
+import type { Order, OrderStatus } from "./api";
+
+/** "Your usual": the restaurants of recent orders that were not cancelled. */
+export function usualFrom(orders: Order[]): string[] {
+  const names = orders.filter((o) => o.status !== "CANCELLED").map((o) => o.restaurant_name);
+  return [...new Set(names)].slice(0, 2);
+}
 
 export const rupees = (amount: number | null | undefined) =>
   amount === null || amount === undefined ? "" : `₹${amount.toLocaleString("en-IN")}`;

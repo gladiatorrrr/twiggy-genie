@@ -53,8 +53,8 @@ export function AllergenPicker({
         onChange={(event) => onChange(known, event.target.value)}
       />
       <p className="hint">
-        Twiggy filters dishes by the restaurants' own allergen tags. Allergies it does not recognise are
-        passed to Genie as a warning, but cannot be checked.
+        Twiggy filters dishes by the restaurants' own allergen tags. For any other allergy it can
+        only hide dishes by their name, so check with the restaurant too.
       </p>
     </fieldset>
   );
