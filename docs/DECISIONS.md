@@ -19,6 +19,7 @@ ARCHITECTURE.md.
 
 ### Store unknown allergens instead of rejecting them
 - **Decision:** unrecognised words go to `users.other_allergens`, and responses warn about them.
+  Since C44 they also block dishes by name.
 - **Alternatives:** return 422; drop them silently.
 - **Why:** a 422 could break the graders' token request. Dropping an allergy silently is dangerous.
 
@@ -90,8 +91,9 @@ ARCHITECTURE.md.
   test works, no order crosses the country, and the flag can change this without new code.
 
 ### Do not enforce opening hours by default
-- **Decision:** `ENFORCE_OPEN_HOURS=false`. Results show `open_hours` and `open_now`, with a warning
-  outside hours. `is_open: false` always blocks.
+- **Decision:** `ENFORCE_OPEN_HOURS=false`. `open_now` means "takes orders now", and is the only
+  open or closed field Genie sees (RT-09). Outside the listed hours there is a warning, not a "closed".
+  `is_open: false` always blocks.
 - **Alternatives:** always enforce hours.
 - **Why:** nothing in the dataset is open from 02:00 to 10:00 IST, so every order would fail then.
 
@@ -403,7 +405,7 @@ ARCHITECTURE.md.
   A chip only sends a message.
 
 ### A fresh account per visitor
-- **Decision:** "Try instantly" on the login page calls `POST /api/auth/guest` with diet,
+- **Decision:** "Continue as guest" on the login page calls `POST /api/auth/guest` with diet,
   allergies, city and budget, and gets a new account (`is_guest`, no password). Creating one is
   limited to 5 a minute per IP. The 3 demo accounts are kept for the README.
 - **Why:** judges trying the app at the same time never share a cart or an order. It is the same
@@ -436,7 +438,7 @@ ARCHITECTURE.md.
   "X allergy", "no X", "without X", "can't eat X", "X-free", "eggless", Hinglish "X se allergy
   hai" and "X nahi", and "I'm vegetarian", "pure veg", "veg only", "I'm jain", "no meat". Ordering
   "a paneer tikka" is not an allergy. Unknown allergens after "allergic to" ("sesame") are kept as
-  unverified, so Genie warns that they cannot be checked.
+  untagged: dishes are hidden by name for them, with a warning (C44).
 - **Cost:** it over-blocks on purpose. "no paneer please" also avoids dairy for the rest of the
   chat. A rule is removed only when the user says plainly that it is wrong ("I'm not allergic to
   egg", "milk is fine"), and never from the profile. A new rule cancels a pending preview, and
@@ -470,6 +472,9 @@ ARCHITECTURE.md.
   **Confirm order** and the second check send "yes". No button calls the cart or order API.
 - **Why:** the confirmation gate lives in Genie's code; buttons that went around Genie would need
   their own gate. A message keeps one path, which the tool trace shows.
+- **Answered by code:** the exact messages sent by a restaurant chip ("Show the menu of X [R019]")
+  and by removing a chat rule ("Remove the total limit from this chat") need no model call. They
+  are free, and cannot be misread. The menu still follows the profile and the chat's rules.
 
 ### Three food marks, and egg is its own
 - **Choice:** veg is a green circle, egg an amber-brown oval, non-veg a maroon triangle. Shape and
@@ -492,14 +497,108 @@ ARCHITECTURE.md.
 - **Why:** screenshots and UI checks then cost no LLM quota, need no backend, and look the same
   on every run.
 
-### Replies are read aloud by the browser, in a short version
-- **Choice:** `lib/speech.ts` uses the browser's `speechSynthesis`, off by default. It drops ids,
-  markdown and card details, and says the first 3 dishes of a list with their prices. A preview is
-  spoken from its data, not from the model's text: dishes, total, delivery time, "Say or type yes
-  to confirm".
-- **Why:** no package, key or cost. The total the user hears is the one they would confirm, even if
-  the model words it badly. A preview that is no longer current never asks for a yes.
-- **For a mic:** it must call `setListening(true)` before it opens and `setListening(false)` after it
-  closes. That stops Genie and keeps it silent, so the mic never hears it.
-- **Limits:** the voices depend on the device. Without a Hindi voice, Hindi is read by an Indian
-  English one, or whatever there is.
+### Genie does not read replies aloud
+- **Choice:** a speaker button that read replies with the browser's voices was built, then removed.
+- **Why:** the user did not want it: reading out the list of dishes added noise to what the cards
+  already show. The mic stays.
+
+### Speech fills the message box and never sends
+- **Choice:** `lib/dictation.ts` uses the browser's `SpeechRecognition`. The words go after any typed
+  text, and only the user's own Send sends them. A pause ends the listening.
+- **Why:** a misheard "yes" could place an order. No package, key or backend change is needed.
+- **Taking over:** typing, Send, New chat, switching language and leaving the page close the mic at
+  once, and later words are dropped. A second click on the mic waits for the last words.
+- **Privacy:** the first use says that the browser may use its own online service (Chrome does).
+- **Limits:** the mic is hidden in browsers without speech recognition. With हिंदी chosen the words
+  arrive in Hindi script, and Hindi dish names are not matched to the catalog (C41).
+
+### Before login: sign-in only
+- **Choice:** the login page shows Log in and Sign up first, then "Continue as guest", then the demo
+  accounts. The guest's diet, allergies, city and budget are
+  a full page of their own (`/login?guest`), like Sign up. No example
+  prompts or dishes are shown before login.
+- **Why:** choices and food on the first screen looked like a chat that did not work yet.
+
+### Every page has a way back
+- **Choice:** profile, orders and tracking have a Back button. It goes to the previous page in the
+  app, or to the page above it if the page was opened directly. The logo always opens a fresh home.
+- **Why:** a fixed "back to chat" link made loops with the browser's own button.
+
+### Past chats live in the tab
+- **Choice:** the open chat and up to 10 earlier ones are kept in `sessionStorage`
+  (`lib/history.ts`) and cleared at sign-out. A reopened chat never has an active Confirm button.
+- **Why:** starting a new chat must not lose the old one, and a shared computer must not keep it.
+- **Limits:** they are gone when the tab closes, and are not on other devices.
+
+### Home is a page of prompts, not a second way to order
+- **Choice:** `/home` makes one call to `GET /api/restaurants` and draws cuisines, dishes and
+  restaurants from it. Every tap sends one chat message in a new chat. No button touches the cart or
+  an order.
+- **Why:** the confirmation gate stays the only way to order, and Home costs no LLM quota.
+- **Sent once:** the message travels in the history entry's state, which the chat clears before
+  sending. A reload, Back or Forward never sends it again.
+- **Honest wording:** cuisines the city lacks are not shown (Bengaluru has no biryani). The late-night
+  banner needs a kitchen that is open past midnight, at night. Dishes are "no peanut in the tags",
+  never "safe", and an allergy that nobody tags gets a warning.
+- **Limits:** a restaurant's "from 19 min" comes from its best three dishes, which is all the search
+  sends. Outside opening hours most kitchens show "Closed now".
+
+### Colours under white text stay dark
+- **Choice:** the header's gradient ends at chilli; saffron is only where there is no text. A browser
+  test measures the lightest pixel behind each white text and needs 4.5:1 (WCAG AA).
+- **Badges wrap:** diet and allergy badges go to a new line instead of scrolling, so a safety badge is
+  never out of sight.
+- **Movement:** the banners stop for the pointer, focus and touch, have a stop button, and do not
+  move at all if the user prefers less motion.
+
+### Judge allergies that restaurants do not tag by the dish's name
+- **Decision:** for an allergy outside the 8 tags ("potatoes"), code blocks a dish when its name has
+  the ingredient (English or Indian name), or is a dish that usually contains it
+  (`core/ingredients.py`). It is one more reason in `evaluate_dish_for_user`, so search, menu, cart,
+  preview, place and the alternatives all follow it, for profile and chat allergies.
+- **Alternatives:** only warn (what we had: see C44); ask the model what a dish contains.
+- **Why:** a warning under a list that shows Aloo Paratha does not protect a potato-allergic user. A
+  model's guess would differ from run to run, and safety rules here are code.
+- **Cost:** it over-blocks. Onion or garlic hides more than half of the catalog's dishes. It also
+  cannot see an ingredient that neither the name nor the list shows, so code always adds a note:
+  tags do not cover this, what was hidden, check with the restaurant.
+
+### Code checks replies to small talk
+- **Decision:** the model answers a greeting, and `genie/small_talk.py` checks the answer (C45).
+- **Alternatives:** the prompt alone, which the model ignored; fixed replies without the model.
+- **Why:** the model sounds more natural, and code makes sure the user is answered first and is not
+  asked to add their usual to the cart.
+
+### Code checks that a reply is true
+- **Decision:** `genie/honest.py` checks three claims in the final reply: a safety promise is reworded to what
+  the tags say (RT-10); "adding it now" needs an `add_to_cart` that worked in this turn (RT-06); an open
+  restaurant is never called closed (RT-09). For the last two, the model gets one chance to correct itself.
+- **Alternatives:** prompt rules alone, which the model broke in the red team; a second model as a judge.
+- **Why:** code gives the same answer every time and costs nothing. A judge adds time and cost to each reply.
+- **Cost:** it knows phrases, not meaning, so a new wording can pass.
+
+### An unclear answer is asked again
+- **Decision:** laughter, "ha" or an emoji after a preview is not a yes. Code asks once more (RT-01).
+- **Alternatives:** let the model judge; cancel the preview.
+- **Why:** an extra question is cheaper than an order nobody wanted, and "ha" can mean yes.
+
+### The reply must agree with the tools, not only be real
+- **Decision:** `genie/facts.py` compares the final reply with this turn's tool results. A dish that is not in
+  the cart or preview: code replaces the text (RT-20). A reason the tools did not give: code removes it and says
+  the real one (RT-21). A total limit that stopped a dish: code names it (RT-04).
+- **Alternatives:** ask the model to correct itself; let the web app show only the preview card.
+- **Why:** the user's "yes" orders the preview, whatever the text said, so this may not depend on a second model
+  answer. The card alone is not enough: the text next to it said something else.
+- **Cost:** the replacement is plain. A friendly reply that also suggests raita with the dosa is lost.
+
+### The server names the rule that blocks a dish
+- **Decision:** a search result with only unsafe matches lists the rules in `no_results_reason.blocked_by`.
+- **Why:** a model that is told "diet or allergies" picks one. Every MCP client gets the true reason, not only
+  Genie. The field is an addition, so nothing that reads the old fields changes.
+
+### Keep the good part of an answer
+- **Decision:** when a reply names something made up, only that sentence or list item goes. A long message gets
+  one more model call if nothing is left (RT-11).
+- **Alternatives:** replace the whole reply (what we had); always ask the model again.
+- **Why:** a person who wrote ten lines should get an answer. Limiting the second call to long messages keeps
+  the cost of a normal turn the same.

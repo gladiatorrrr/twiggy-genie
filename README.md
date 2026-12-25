@@ -32,8 +32,8 @@ npm run dev                  # http://localhost:5173; passes /api to the backend
 ## Test logins
 
 Three demo accounts, for trying the web app. **The passwords are for this demo only.** Anyone can
-use these accounts, so a cart may not be empty; "Try instantly" on the login page makes a fresh
-account of your own instead.
+use these accounts, so a cart may not be empty; "Continue as guest" on the login page makes a
+fresh account of your own instead.
 
 | Email | Password | Profile |
 |---|---|---|
@@ -224,17 +224,33 @@ event's data, never by reading Genie's text. Every button only sends a chat mess
 API: **Add** sends `add D0464`, **Preview order** asks for the preview, **Confirm order** sends
 "yes". Genie's code gate still decides whether anything is ordered.
 
+**Home** shows real data from the search API, already filtered for the user's diet and allergies:
+the city's cuisines, top rated dishes, and restaurants with distance and opening hours. Loading it
+uses no AI. A tap sends one message in a new chat; "Order by voice" only opens the mic. The food
+drawings are our own SVG (`components/FoodArt.tsx`), and the fonts (Baloo 2, Inter) are open
+licence and served by the app.
+
+A restaurant's chip opens its menu in the chat. The diet and "This chat" badges show what Genie
+checks, and a rule said in the chat can be removed there. The logo opens Home and
+**New chat** a fresh chat; earlier chats stay under "Recent chats" in that tab until you sign out.
+
 | | |
 |---|---|
-| ![Landing page with Try instantly](docs/images/landing-desktop.png) | ![Search results as dish cards](docs/images/results-desktop.png) |
+| ![Home screen](docs/images/home-desktop.png) | ![Top rated dishes and restaurants near you](docs/images/home-food-desktop.png) |
+| ![Login page](docs/images/landing-desktop.png) | ![Search results as dish cards](docs/images/results-desktop.png) |
 | ![Menu with dishes blocked for dairy](docs/images/menu-blocked-desktop.png) | ![Checkout card](docs/images/checkout-desktop.png) |
 | ![Second check for an over-budget order](docs/images/second-check-desktop.png) | ![Live order tracking](docs/images/tracking-desktop.png) |
 
-On a phone (375 px): ![Cart as a bottom sheet](docs/images/cart-mobile.png)
+On a phone (375 px):
 
-**Read replies aloud.** The speaker button next to Send reads Genie's replies with the browser's own
-voices (Indian English, or Hindi for a Hindi or Hinglish reply). It is off by default, says a short
-version, and is hidden in browsers that cannot speak.
+| | | |
+|---|---|---|
+| ![Home on a phone](docs/images/home-mobile.png) | ![Dishes on a phone](docs/images/home-food-mobile.png) | ![Cart as a bottom sheet](docs/images/cart-mobile.png) |
+
+**Speak to Genie.** The mic next to Send turns speech into text with the browser's own speech
+recognition (`EN` for Indian English, `हिंदी` for Hindi). The words only fill the message box: you
+check them and press Send. The browser may send the audio to its own online service. Browsers
+without speech recognition show no mic.
 
 Food marks: a green circle for veg, an amber-brown oval for egg, a maroon triangle for non-veg. An
 egg dish never gets the veg or the non-veg mark. Allergen tags include the ones Twiggy infers (fish
@@ -419,7 +435,7 @@ How it runs there:
 - Run `uv run alembic upgrade head` from step 2 again (migrations 0003 to 0007), and create the
   demo accounts on Neon with the same two URLs exported:
   `uv run python -m scripts.demo_users`.
-- Check it in an incognito window: "Try instantly", ask for a dish, confirm, and watch the order.
+- Check it in an incognito window: "Continue as guest", ask for a dish, confirm, and watch the order.
 
 ### Fallback: Render, with Docker
 
