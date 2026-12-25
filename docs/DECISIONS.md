@@ -497,10 +497,22 @@ ARCHITECTURE.md.
 - **Why:** screenshots and UI checks then cost no LLM quota, need no backend, and look the same
   on every run.
 
-### Genie does not read replies aloud
-- **Choice:** a speaker button that read replies with the browser's voices was built, then removed.
-- **Why:** the user did not want it: reading out the list of dishes added noise to what the cards
-  already show. The mic stays.
+### Replies are read aloud by the browser, in a short version
+- **Choice:** `lib/speech.ts` uses the browser's `speechSynthesis`, off by default. It drops ids,
+  markdown and card details, and says the first 3 dishes of a list with their prices. A preview is
+  spoken from its data, not from the model's text: dishes, total, delivery time, "Say or type yes
+  to confirm".
+- **Why:** no package, key or cost. The total the user hears is the one they would confirm, even if
+  the model words it badly. A preview that is no longer current never asks for a yes.
+- **History:** it was removed in the redesign, because reading a list repeats what the cards show. It
+  is back because the brief's voice bonus needs speech in and out. The button leaves it to the user.
+- **With the mic:** `lib/dictation.ts` calls `setListening(true)` before the mic opens, and
+  `setListening(false)` when the browser reports it closed, not when we ask it to close. So the mic
+  never hears Genie.
+- **Stops:** on Send, New chat, turning it off, and leaving or reloading the page. A restored or
+  reopened chat is never read out.
+- **Limits:** the voices depend on the device. Without a Hindi voice, Hindi is read by an Indian
+  English one, or whatever there is. With `हिंदी` chosen, an English reply gets the Hindi voice too.
 
 ### Speech fills the message box and never sends
 - **Choice:** `lib/dictation.ts` uses the browser's `SpeechRecognition`. The words go after any typed

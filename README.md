@@ -252,6 +252,12 @@ recognition (`EN` for Indian English, `हिंदी` for Hindi). The words on
 check them and press Send. The browser may send the audio to its own online service. Browsers
 without speech recognition show no mic.
 
+**Genie speaks back.** The speaker button next to `EN | हिंदी`, on Home and in the chat, reads replies
+with the browser's own voices: Indian English, or Hindi for a Hindi or Hinglish reply or when `हिंदी`
+is chosen. It is off by default and says a short version. For a preview it says the dishes, the total,
+the delivery time and "Say or type yes to confirm". Genie is silent while the mic listens. Browsers
+that cannot speak show no button.
+
 Food marks: a green circle for veg, an amber-brown oval for egg, a maroon triangle for non-veg. An
 egg dish never gets the veg or the non-veg mark. Allergen tags include the ones Twiggy infers (fish
 in a fish fry), because those are what the checks use.
