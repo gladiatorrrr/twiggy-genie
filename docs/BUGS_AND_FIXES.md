@@ -936,6 +936,24 @@ Runs `evals/results/20261223T085302Z.json` (the 40 sample intents) and
 - **Test:** `test_small_talk.py` and 1 chat test, with the reported message.
 - **Status:** Fixed, tested without a model. The model's own wording is not yet checked live.
 
+### C46. "About 38 minutes", while the tracker counted from 4
+- **Cause:** web orders move 10 times faster (`SIMULATOR_SPEED_WEB`), but the message used the normal time. The
+  model got the same number for "where is my order?".
+- **Fix:** `shaping.minutes_left` uses the tracker's own delivery time. The message says "about 4 minutes (this
+  demo runs faster than the usual 38)". Eval users have real time, so nothing changes for them. An earlier order
+  that is delivered or cancelled is no longer said to be arriving.
+- **Test:** `test_genie_chat.py`, in English and Hinglish.
+- **Limits:** the preview is shown before an order exists, so it still says the normal time.
+
+### C47. "You can follow it below", with the tracker above
+- **Fix:** the tracking card is always sent before the text, so the text now says "above" ("upar").
+- **Test:** the same chat test checks the order of the two.
+
+### C48. The Profile scrollbar was in the middle of the page
+- **Cause:** the narrow centred column scrolled, not the page. Orders and the tracking page had it too.
+- **Fix:** `styles.css`. The whole width scrolls, and padding centres the column.
+- **Test:** `navigation.spec.ts`, desktop and phone.
+
 ## Red-team fixes (RT-xx)
 
 Found by the live red team in [REDTEAM.md](REDTEAM.md), where the numbers come from. RT-05, 07, 12, 13 and

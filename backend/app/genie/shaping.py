@@ -9,7 +9,10 @@ text must never act as instructions.
 """
 
 import json
+from datetime import datetime
 from typing import Any
+
+from app.core import clock
 
 # Never removed, wherever they appear.
 KEEP = frozenset({
@@ -72,10 +75,23 @@ def menu(data: dict[str, Any]) -> dict[str, Any]:
     return out | {"dishes": shrink(dishes), "blocked": blocked}
 
 
+def minutes_left(order: dict[str, Any]) -> int | None:
+    """Real minutes until this order arrives, as the tracker counts them, or None when it is
+    delivered or cancelled. eta_minutes is the normal time; web orders move faster than that."""
+    at = order.get("estimated_delivery_at")
+    if not at or order.get("status") in ("DELIVERED", "CANCELLED"):
+        return None
+    return max(1, round((datetime.fromisoformat(at) - clock.now()).total_seconds() / 60))
+
+
 def for_tool(tool: str, data: dict[str, Any], is_error: bool = False) -> Any:
     """What Genie's model gets from one tool, and the web app's "results" event too."""
     if tool == "get_menu" and not is_error:
         return menu(data)
+    if tool in ("place_order", "track_order") and not is_error and "eta_minutes" in data:
+        rest = {key: value for key, value in data.items() if key != "eta_minutes"}
+        left = minutes_left(data)
+        return shrink(rest if left is None else rest | {"eta_minutes": left})
     return shrink(data)
 
 

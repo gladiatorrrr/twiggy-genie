@@ -106,3 +106,24 @@ test("the login page: sign in first, guest choices on request, nothing wider tha
   await page.getByRole("button", { name: /Start as guest/ }).click();
   await expect(home(page)).toBeVisible();
 });
+
+test("Profile, Orders and tracking scroll at the window's edge, with a centred column", async ({ page }, info) => {
+  await mockBackend(page, { signedIn: true, orders: true });
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 500 });
+  const width = page.viewportSize()!.width;
+  for (const [path, inside, most] of [["/profile", "form.panel", 568], ["/orders", ".order-list", 728]] as const) {
+    await page.goto(path);
+    const main = (await page.locator("main").boundingBox())!;
+    expect(main.x).toBe(0);
+    expect(main.width).toBe(width);
+    const column = (await page.locator(inside).boundingBox())!;
+    expect(column.width).toBeCloseTo(Math.min(most, width - 32), -1);
+    expect(Math.abs(column.x - (width - column.x - column.width))).toBeLessThanOrEqual(16); // the scrollbar's width
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  }
+  await page.goto("/profile");
+  expect(await page.locator("main").evaluate((main) => main.scrollHeight > main.clientHeight)).toBe(true);
+  await page.getByRole("button", { name: "Save" }).scrollIntoViewIfNeeded();
+  await expect(page.getByRole("button", { name: "Save" })).toBeInViewport({ ratio: 1 });
+  if (process.env.SPEECH_SHOT) await page.screenshot({ path: `${process.env.SPEECH_SHOT}-scroll-${info.project.name}.png` });
+});

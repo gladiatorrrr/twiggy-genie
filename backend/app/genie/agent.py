@@ -239,16 +239,28 @@ def placed_reply(order: dict[str, Any], already: bool = False, hinglish: bool = 
     """The reply to a placed order, written from the order itself (C38)."""
     items = ", ".join(f"{line['quantity']} x {line['name']}" for line in order.get("items") or [])
     where = f" from {order['restaurant_name']}" if order.get("restaurant_name") else ""
-    eta = order.get("eta_minutes")
+    left = shaping.minutes_left(order)
+    usual = order.get("eta_minutes") or 0
+    fast = left is not None and usual - left > 1  # a web order: the demo clock runs faster
+    done = already and left is None  # placed earlier, and delivered or cancelled since
     if hinglish:
         lead = "Yeh order pehle hi place ho chuka hai" if already else "Order ho gaya"
-        arrives = f" Karib {eta} minutes mein pahunchega." if eta else ""
+        why = f" (demo tez chalta hai, normally {usual} minutes)" if fast and not already else ""
+        arrives = f" Karib {left} minutes mein pahunchega{why}." if left else ""
+        if done:
+            cancelled = order.get("status") == "CANCELLED"
+            arrives = " Yeh cancel ho chuka hai." if cancelled else " Yeh deliver ho chuka hai."
         return (f"{lead}: {items}{where}, ₹{order.get('total', 0):,}.{arrives} "
-                "Aap ise neeche track kar sakte hain.")  # fmt: skip
-    arrives = f" It should arrive in about {eta} minutes." if eta else ""
+                "Aap ise upar track kar sakte hain.")  # fmt: skip
+    why = f" (this demo runs faster than the usual {usual})" if fast and not already else ""
+    unit = "minute" if left == 1 else "minutes"
+    arrives = f" It should arrive in about {left} {unit}{why}." if left else ""
+    if done:
+        arrives = f" It is {str(order.get('status', '')).lower()}."
     lead = "This order was already placed" if already else "Order placed"
+    # The tracking card is sent before this text, so it is above it.
     return (f"{lead}: {items}{where}, ₹{order.get('total', 0):,}.{arrives} "
-            "You can follow it below.")  # fmt: skip
+            "You can follow it above.")  # fmt: skip
 
 
 # What a restaurant chip in the web app sends. Code opens the menu: there is nothing to decide.

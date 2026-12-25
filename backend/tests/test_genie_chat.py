@@ -12,7 +12,8 @@ from sqlalchemy import select, update
 
 from app.config import settings
 from app.core.ingredients import in_dish_name
-from app.genie import grounding
+from app.genie import grounding, shaping
+from app.genie.agent import placed_reply
 from app.genie.llm import Completion, LLMUnavailable, TextDelta, ToolCall
 from app.main import app
 from app.models import GenieConversation, GenieMessage, Order
@@ -1219,9 +1220,46 @@ def test_c38_a_yes_places_the_previewed_order_without_the_model(chat, eval_user,
     assert placed["status"] == "PLACED" and placed["total"] == 343
     assert said(events) == (
         f"Order placed: 1 x Mysore Masala Dosa from {placed['restaurant_name']}, ₹343. It should "
-        f"arrive in about {placed['eta_minutes']} minutes. You can follow it below.")  # fmt: skip
+        f"arrive in about {placed['eta_minutes']} minutes. You can follow it above.")  # fmt: skip
     assert pending_of(db, conversation) is None
     assert len(orders_of(db, user_id_of(db, conversation))) == 1
+
+
+@pytest.mark.parametrize(("message", "says"), [
+    ("yes", "(this demo runs faster than the usual {eta}). You can follow it above."),
+    ("haan", "(demo tez chalta hai, normally {eta} minutes). Aap ise upar track kar sakte hain."),
+])  # fmt: skip
+def test_a_web_order_is_said_to_arrive_when_the_tracker_says(chat, signup, client, message, says):
+    """The message said "about 38 minutes" while the tracker, 10 times faster, counted from 4."""
+    me = signup(city="Bengaluru", diet="nonveg")
+    conversation, _ = preview_in_turn_one(chat, me)
+    _, events = chat(me, message, ScriptedLLM(), conversation)
+    order = client.get("/api/orders", headers=me).json()[0]
+    times = [datetime.fromisoformat(order[k]) for k in ("placed_at", "estimated_delivery_at")]
+    left = round((times[1] - times[0]).total_seconds() / 60)
+    assert left < order["eta_minutes"] / 5
+    reply = said(events)
+    assert f"about {left} minutes" in reply or f"Karib {left} minutes" in reply
+    assert says.format(eta=order["eta_minutes"]) in reply
+    kinds = [name for name, _ in events]
+    assert kinds.index("order_placed") < kinds.index("text")  # the card is above
+
+    # "where is my order?": the model is given the same time.
+    track = ScriptedLLM({"tools": [("track_order", {})]}, {"text": "On its way."})
+    chat(me, "where is my order?", track, conversation)
+    shown = json.loads(last_tool_text(track.seen[1]).split("\n", 1)[1])
+    assert shown["eta_minutes"] == left
+
+
+@pytest.mark.parametrize(
+    ("status", "says"), [("DELIVERED", "delivered"), ("CANCELLED", "cancelled")]
+)
+def test_a_finished_order_is_not_said_to_be_arriving(status, says):
+    order = {"items": [{"quantity": 1, "name": "Dosa"}], "total": 99, "eta_minutes": 38,
+             "status": status, "estimated_delivery_at": "2026-01-01T00:00:00Z"}  # fmt: skip
+    assert "eta_minutes" not in shaping.for_tool("track_order", order)
+    reply = placed_reply(order, already=True)
+    assert f"It is {says}." in reply and "arrive" not in reply
 
 
 def test_c38_the_over_budget_second_yes_is_placed_even_if_the_model_would_add(chat, eval_user, db):
