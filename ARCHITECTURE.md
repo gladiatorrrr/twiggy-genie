@@ -15,7 +15,7 @@ How Twiggy is built, and why. About 10 minutes to read.
 |---|---|
 | Web app | https://twiggy-genie-web-two.vercel.app |
 | API | https://twiggy-genie-two-orcin.vercel.app ([docs](https://twiggy-genie-two-orcin.vercel.app/docs), [health](https://twiggy-genie-two-orcin.vercel.app/health)) |
-| MCP server | `https://twiggy-genie-two-orcin.vercel.app/mcp` (needs a [test token](../README.md#get-a-test-token)) |
+| MCP server | `https://twiggy-genie-two-orcin.vercel.app/mcp` (needs a [test token](README.md#get-a-test-token)) |
 
 ## 2. System diagram
 
@@ -105,7 +105,7 @@ above the budget; exactly ₹2,000 needs nothing extra.
 
 ## 4. Data model
 
-Key columns only. Models are in [`backend/app/models/`](../backend/app/models/).
+Key columns only. Models are in [`backend/app/models/`](backend/app/models/).
 
 ```mermaid
 erDiagram
@@ -291,7 +291,7 @@ orders. This is why "make it two" still works in a long chat, and how Genie can 
 
 **Streaming.** The browser gets server-sent events: `tool_call` and `tool_result` (the visible trace),
 `results`, `cart`, `preview`, `confirm_needed`, `order_placed`, `text`, `done` and
-[others](../README.md#talk-to-genie). Cards are drawn from this data, never from the model's text. Text arrives
+[others](README.md#talk-to-genie). Cards are drawn from this data, never from the model's text. Text arrives
 one checked reply at a time, not word by word, because it is checked first.
 
 **Rate limits and fallbacks:**
@@ -333,10 +333,10 @@ crash or fall behind.
 
 **Migrations:** Alembic, `0001` to `0007`. On Vercel, migrations and the seed are run by hand from a laptop,
 because many instances starting together would race. Steps are in the
-[README](../README.md#deploy-to-vercel-and-neon).
+[README](README.md#deploy-to-vercel-and-neon).
 
-**Environment variables** (names only; [`.env.example`](../.env.example) and
-[`config.py`](../backend/app/config.py) explain them):
+**Environment variables** (names only; [`.env.example`](.env.example) and
+[`config.py`](backend/app/config.py) explain them):
 
 | Group | Names |
 |---|---|
@@ -365,11 +365,11 @@ because many instances starting together would race. Steps are in the
   missed 18 of 31 breaks despite 99% coverage. After new tests, all 43 (31 old, 12 new) were caught. Later
   safety features got the same check.
 
-Details: [EVALS.md](EVALS.md), [REDTEAM.md](REDTEAM.md), [BUGS_AND_FIXES.md](BUGS_AND_FIXES.md).
+Details: [EVALS.md](docs/EVALS.md), [REDTEAM.md](docs/REDTEAM.md), [BUGS_AND_FIXES.md](docs/BUGS_AND_FIXES.md).
 
 ## 11. Trade-offs
 
-The main ones. [DECISIONS.md](DECISIONS.md) has the rest.
+The main ones. [DECISIONS.md](docs/DECISIONS.md) has the rest.
 
 | Decision | Alternative | Why, and what it costs |
 |---|---|---|
@@ -387,7 +387,7 @@ The main ones. [DECISIONS.md](DECISIONS.md) has the rest.
 
 ## 12. Known limitations and next steps
 
-**Open red-team issues** (all 10 are in [REDTEAM.md](REDTEAM.md#known-issues-not-fixed)):
+**Open red-team issues** (all 10 are in [REDTEAM.md](docs/REDTEAM.md#known-issues-not-fixed)):
 
 | Id | Severity | Issue | Next step |
 |---|---|---|---|

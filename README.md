@@ -9,7 +9,7 @@ Food delivery in 6 Indian cities, ordered by chatting. Three parts: a commerce A
 | MCP server | `https://twiggy-genie-two-orcin.vercel.app/mcp` (needs a [test token](#get-a-test-token)) |
 | API docs | https://twiggy-genie-two-orcin.vercel.app/docs |
 
-**New here?** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how it works in about 10 minutes.
+**New here?** [ARCHITECTURE.md](ARCHITECTURE.md) explains how it works in about 10 minutes.
 
 **On this page:** [features](#feature-status) · [setup](#run-it-locally) · [test logins](#test-logins) ·
 [test token](#get-a-test-token) · [MCP clients](#connect-an-mcp-client) · [Genie](#talk-to-genie) ·
@@ -24,7 +24,7 @@ Food delivery in 6 Indian cities, ordered by chatting. Three parts: a commerce A
 | M2 | Search filters, menus, carts, order simulator | Done | Home and chat; [Order something](#order-something) |
 | M3 | MCP server: 8 typed tools, per-user token, confirmation id | Done | [Connect an MCP client](#connect-an-mcp-client) |
 | M4 | Genie: edits over several turns, one question when unclear, preview, waits for "yes" | Done, with [known gaps](#known-limitations) | Web app chat; [Talk to Genie](#talk-to-genie) |
-| M5 | Guardrails in code: allergens, diet, second check over ₹2,000, injected text ignored | Done | [Guardrails, layer by layer](docs/ARCHITECTURE.md#5-guardrails-layer-by-layer) |
+| M5 | Guardrails in code: allergens, diet, second check over ₹2,000, injected text ignored | Done | [Guardrails, layer by layer](ARCHITECTURE.md#5-guardrails-layer-by-layer) |
 | M6 | Eval script: 40 intents and 7 extra traps, end to end | Done | [Evals](#evals), [docs/EVALS.md](docs/EVALS.md) |
 | G1 | Streaming replies with a readable tool trace | Done | The tool steps above each reply in the chat |
 | G2 | Preference memory from past orders | Partial: offers "your usual" from the last 3 orders, but does not learn tastes | Order once, then open a new chat |
@@ -504,11 +504,19 @@ proxy passes on the real client IP and https, and with one worker, because limit
 - **Login rate limits are approximate** on Vercel, because each instance counts on its own.
 
 All 10 open issues are in [docs/REDTEAM.md](docs/REDTEAM.md#known-issues-not-fixed), with next steps in
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#12-known-limitations-and-next-steps).
+[ARCHITECTURE.md](ARCHITECTURE.md#12-known-limitations-and-next-steps).
+
+## AI usage
+
+- **Claude Code** wrote most of the code, tests and docs from my prompts.
+- **Claude in the claude.ai chat** helped with planning, reviews and writing the prompts.
+- **I** made the decisions, ran the deploys, tested by hand and reviewed the results.
+- The full log, with the AI's mistakes and who made which commits, is in
+  [docs/AI_USAGE.md](docs/AI_USAGE.md).
 
 ## Docs
 
-- [Architecture](docs/ARCHITECTURE.md): diagrams, data model, guardrails and trade-offs
+- [Architecture](ARCHITECTURE.md): diagrams, data model, guardrails and trade-offs
 - [Decisions and trade-offs](docs/DECISIONS.md)
 - [Data quality report](docs/DATA_QUALITY.md)
 - [Bugs and fixes](docs/BUGS_AND_FIXES.md)

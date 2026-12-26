@@ -565,7 +565,7 @@ there, when I asked.
 ### ARCHITECTURE.md
 - **Asked:** 12 sections with Mermaid diagrams, accurate to the current code, for a reviewer with about 10
   minutes.
-- **AI generated:** [ARCHITECTURE.md](ARCHITECTURE.md) and the link in the README.
+- **AI generated:** [ARCHITECTURE.md](../ARCHITECTURE.md) and the link in the README.
 - **AI mistakes caught:** the first draft read "20 vacuous passes" in the eval as tasks. They are checks.
 - **How it was checked:** against the code, and all 3 diagrams were rendered with mermaid-cli.
 - **I reviewed/changed:** I asked for the 12 sections and for the files to be checked, not guessed. I also asked which safety layers still hold for an MCP client that does not use Genie.
