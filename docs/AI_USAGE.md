@@ -468,7 +468,7 @@ there, when I asked.
 - **How it was checked:** web 106 tests, browser 14, and 433 saved Genie turns run through it offline.
   That run found mistakes such as "1 × ₹272" spoken as "1 272 rupees". All tests use a fake voice.
 - **Later:** removed and then restored on 25 December; see below.
-- **I reviewed/changed:** I set what is spoken and when it must stop. I asked for no packages or API keys, and for the button to be off by default.
+- **I reviewed/changed:** I asked for limits on what is spoken and when it must stop. I asked for no packages or API keys, and for the button to be off by default.
 
 ### C42: Hinglish replies, and voice input
 - **Asked:**
@@ -532,7 +532,7 @@ there, when I asked.
   - Chickpea, lentil, rice and lemon were added to my list.
 - **How it was checked:** backend 1,314 tests, web 142, browser 34. One old test was changed, because the
   warning text is now written for the user.
-- **I reviewed/changed:** I found both by hand: a user with a potato allergy was shown Aloo Paratha and Masala Dosa. I decided that blocking too much is the safe side.
+- **I reviewed/changed:** I found both by hand: a user with a potato allergy was shown Aloo Paratha and Masala Dosa. I agreed that blocking too much is the safe side.
 
 ### Red team: RT-01 to RT-11, RT-20 and RT-21
 - **Asked:** first only find failures, in at most 80 turns, with every transcript saved. Then fix the ones
@@ -551,7 +551,7 @@ there, when I asked.
 - **Not proven live:** the model did not name a wrong dish again in the last re-run, so that replacement
   is covered by tests only.
 - **Still open:** RT-05, 07, 12, 13 and 14 to 19 are known issues in REDTEAM.md.
-- **I reviewed/changed:** I set the limit of 80 turns and a cost limit of $2.50. I chose which findings to fix and which to list as known issues, and asked for a second round on the wrong dish, the false reason, the ₹300 limit and long messages.
+- **I reviewed/changed:** I asked for a limit of 80 turns and a cost limit of $2.50. I asked for specific findings to be fixed and the others to be listed as known issues, and for a second round on the wrong dish, the false reason, the ₹300 limit and long messages.
 
 ### C46 to C48: small fixes before the merge
 - **Asked:** list any new migrations and environment variables. Fix the "about 38 minutes" message, "follow
@@ -568,7 +568,7 @@ there, when I asked.
 - **AI generated:** [ARCHITECTURE.md](ARCHITECTURE.md) and the link in the README.
 - **AI mistakes caught:** the first draft read "20 vacuous passes" in the eval as tasks. They are checks.
 - **How it was checked:** against the code, and all 3 diagrams were rendered with mermaid-cli.
-- **I reviewed/changed:** I set the 12 sections and asked for the files to be checked, not guessed. I also asked which safety layers still hold for an MCP client that does not use Genie.
+- **I reviewed/changed:** I asked for the 12 sections and for the files to be checked, not guessed. I also asked which safety layers still hold for an MCP client that does not use Genie.
 
 ### Final eval and README check
 - **Asked:** the last eval on the submitted code, a README check against the brief, and a check that the
